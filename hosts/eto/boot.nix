@@ -1,6 +1,5 @@
 {
   config,
-  pkgs,
   lib,
   ...
 }:
@@ -8,8 +7,6 @@
 {
   boot = {
     loader.systemd-boot.enable = true;
-    # Use latest kernel (6.16+)
-    kernelPackages = pkgs.unstable.linuxPackages_latest;
     kernelParams = [ "console=ttyS0,115200" ];
     kernel.sysctl = {
       "fs.inotify.max_user_instances" = 8192;
