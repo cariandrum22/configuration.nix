@@ -21,6 +21,11 @@
   # Host identification
   networking.hostName = hostName;
 
+  # WSL uses the kernel supplied by Windows.
+  boot.kernelPackages = lib.mkIf (hostType != "wsl") (
+    lib.mkDefault pkgs.unstable.linuxPackages_latest
+  );
+
   # Base modules configuration
   modules = {
     system.nix = {
@@ -91,5 +96,5 @@
   ];
 
   # System state version
-  system.stateVersion = "25.11";
+  system.stateVersion = "26.11";
 }
