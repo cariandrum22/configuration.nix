@@ -60,6 +60,9 @@
         inherit (pkgs.stdenv.hostPlatform) system;
         inherit (config.nixpkgs) config;
       };
+
+      # Drop this override when stable includes the fix for GHSA-v7p5-939x-236r.
+      cloud-hypervisor = final.unstable.cloud-hypervisor;
     })
   ];
 
