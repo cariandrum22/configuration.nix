@@ -110,7 +110,7 @@ in
       (mkIf cfg.enableGnomeKeyring {
         dbus.packages = with pkgs; [
           gnome-keyring
-          gcr
+          gcr_3
         ];
 
         gnome = {
