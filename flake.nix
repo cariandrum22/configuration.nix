@@ -98,7 +98,16 @@
 
       checks = forAllSystems (
         system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
         {
+          security-offline-tests = pkgs.runCommand "security-offline-tests" { } ''
+            cd ${./scripts/security}
+            ${pkgs.python3}/bin/python3 -B -m unittest test_security
+            touch "$out"
+          '';
+
           pre-commit-check = inputs.pre-commit-hooks.lib.${system}.run {
             src = ./.;
             hooks = {

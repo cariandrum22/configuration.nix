@@ -71,7 +71,18 @@ class Inputs(unittest.TestCase):
         }
         self.assertTrue(snapshot.fresh(manifest, WHEN + dt.timedelta(hours=24)))
         self.assertFalse(snapshot.fresh(manifest, WHEN - dt.timedelta(seconds=1)))
-        manifest["grype"]["built"] = (WHEN - dt.timedelta(days=2)).isoformat()
+        manifest["captured"] = (WHEN - dt.timedelta(hours=24, seconds=1)).isoformat()
+        self.assertFalse(snapshot.fresh(manifest, WHEN))
+
+    def test_delayed_grype_release_has_a_separate_limit(self):
+        manifest = {
+            "year": 2026,
+            "captured": WHEN.isoformat(),
+            "grype": {"built": (WHEN - dt.timedelta(hours=48)).isoformat()},
+        }
+        self.assertTrue(snapshot.fresh(manifest, WHEN))
+        self.assertFalse(snapshot.fresh(manifest, WHEN + dt.timedelta(seconds=1), started=WHEN))
+        manifest["grype"]["built"] = (WHEN + dt.timedelta(seconds=1)).isoformat()
         self.assertFalse(snapshot.fresh(manifest, WHEN))
 
     def test_utc_rollover_allows_completion_but_not_a_new_run(self):
@@ -137,15 +148,42 @@ class Inputs(unittest.TestCase):
                 self.assertRaises(ValueError),
             ):
                 scan.build(path, "abc", "test", path, path)
-            self.assertEqual(read(path / "evaluation.json")["packages"], ["demo-1"])
+            folder = path / "abc" / "test"
+            self.assertEqual(read(folder / "evaluation.json")["packages"], ["demo-1"])
             self.assertEqual(
-                read(path / "advisories.json")["selected"]["demo"]["advisories"], ["demo"]
+                read(path / "status.json"),
+                {
+                    "state": "incomplete",
+                    "reason": "insecure_package",
+                    "sha": "abc",
+                    "host": "test",
+                    "packages": ["demo-1"],
+                },
+            )
+            self.assertEqual(
+                read(folder / "advisories.json")["selected"]["demo"]["advisories"], ["demo"]
             )
             diagnostic = "error: Refusing to evaluate package 'demo-1' in path.nix:1 because it is marked as insecure"
             self.assertEqual(
                 scan.refusal(diagnostic), {"status": "insecure", "packages": ["demo-1"]}
             )
             self.assertEqual(scan.refusal("unrelated")["status"], "unknown")
+
+    def test_generic_evaluation_error_keeps_diagnostics_private(self):
+        failure = subprocess.CompletedProcess([], 1, "", "private diagnostic")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            with (
+                patch("scan.subprocess.run", return_value=failure),
+                patch("sys.stderr"),
+                self.assertRaises(ValueError),
+            ):
+                scan.build(path, "abc", "test", path, path)
+            status = read(path / "status.json")
+            self.assertEqual(status["state"], "incomplete")
+            self.assertEqual(status["reason"], "evaluation_failed")
+            self.assertEqual(status["packages"], [])
+            self.assertNotIn(failure.stderr, json.dumps(status))
 
     def test_watchlist_includes_nondefault_outputs(self):
         pkg = {**PACKAGE, "outputs": ["/bin", "/lib"], "advisories": []}

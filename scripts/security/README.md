@@ -2,8 +2,8 @@
 
 Run this optional check on a trusted x86_64 Linux builder. It builds the runtime closures of
 committed NixOS configurations without activating them. Keep reports private. They contain
-inventories, store paths, diagnostics and advisory IDs. No timer, CI gate, PR comment or deployment
-is installed.
+inventories, store paths, diagnostics and advisory IDs. CI runs only the synthetic tests. Live
+scans, notifications and deployment remain manual.
 
 ## Compare reviewed revisions
 
@@ -24,6 +24,12 @@ python3 -B scripts/security/scan.py --repo /path/to/target --base origin/main \
   --candidate origin/chore/update-flake-lock --host chetter
 ```
 
+For each daily lock update PR, fetch both branches in the target checkout, verify the PR head and
+review the lock diff. Pass the reviewed `origin/chore/update-flake-lock` to `--candidate` as above.
+A newer pin can mark a previously selected version insecure even if the base pin has no advisory.
+Inspect both revisions' `advisories.json` files, including the stable attributes before overrides.
+The scanner only evaluates the supplied revisions. It does not query the latest channel.
+
 Repeat `--host` or `--candidate` for additional targets. Each candidate must contain the base
 commit. Use a reviewed merge result for a diverged branch. The scanner checks local refs again at
 the end. It does not fetch remote refs or edit lock files. During collection, temporary GC roots
@@ -40,6 +46,10 @@ to change the parent outside both repositories. Start with `status.json`.
 | 0    | Collection and reporting completed. Review the findings.   |
 | 2    | Invalid arguments or incomplete run. Inspect private logs. |
 | 3    | Results available with a gap affecting the watchlist.      |
+
+When Nix evaluation fails, `status.json` stays `incomplete` and includes the failing `sha`, `host`,
+and `packages`. The `reason` is `insecure_package` for a recognized refusal or `evaluation_failed`
+otherwise. See the private log for the full diagnostic.
 
 A stopped process can leave an incomplete run. Finding counts and KEV matches are independent of
 exit status. No result grants approval. Use `report.md` and `summary.json` for counts.
@@ -74,8 +84,9 @@ The scanner captures the Grype DB, six annual NVD feeds, CPE dictionary and CISA
 isolated copies of a prepared cache with external networking disabled. The NVD loader uses loopback.
 The archive range is fixed at the snapshot year in UTC. Missing annual feeds stop collection, while
 a published empty current-year array is allowed. A run that crosses New Year keeps its original
-range. For another scan, pass `--snapshot /path/to/first-run/data`. Both the snapshot and Grype
-build must be within 24 hours. Check upstream publication times separately.
+range. For another scan, pass `--snapshot /path/to/first-run/data`. The snapshot must be at most 24
+hours old. The Grype DB can be up to 48 hours old to allow for a delayed publication. Both limits
+apply at the start and end of the scan. Check upstream publication times separately.
 
 To check an old report, use the matching verifier on trusted private evidence. Verify the retained
 checksums against a separately held copy first. This example recomputes the summaries and per-host
@@ -101,9 +112,10 @@ PY
 
 ## Tests and pin updates
 
-Run offline tests with `python3 -B -m unittest discover -s scripts/security`. For a private
-integration test, supply a fresh snapshot. The test builds GNU hello, runs the pinned workers and
-verifies their output in a temporary directory.
+Run offline tests with `python3 -B -m unittest discover -s scripts/security` or use the CI check
+`nix build --no-link .#checks.x86_64-linux.security-offline-tests`. For a private integration test,
+supply a fresh snapshot. The test builds GNU hello, runs the pinned workers and verifies their
+output in a temporary directory.
 
 ```sh
 python3 -B scripts/security/smoke.py --snapshot /path/to/first-run/data

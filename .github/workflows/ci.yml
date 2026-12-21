@@ -74,11 +74,12 @@ jobs:
             experimental-features = nix-command flakes
             trusted-users = root runner
 
-      - name: Build lint and SOPS checks
+      - name: Build lint, SOPS and offline security checks
         run: |
           nix build --no-link --no-update-lock-file --print-build-logs \
             .#checks.x86_64-linux.pre-commit-check \
-            .#checks.x86_64-linux.chetter-sops-manifest
+            .#checks.x86_64-linux.chetter-sops-manifest \
+            .#checks.x86_64-linux.security-offline-tests
 
   build:
     name: Plan NixOS build (${{ matrix.host }})

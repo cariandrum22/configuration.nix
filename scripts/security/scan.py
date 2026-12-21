@@ -89,7 +89,9 @@ def refusal(log):
     return {"status": "insecure" if packages else "unknown", "packages": sorted(set(packages))}
 
 
-def build(repo, sha, host, folder, roots):
+def build(repo, sha, host, run, roots):
+    folder = run / sha / host
+    folder.mkdir(parents=True)
     ref = f"git+{repo.as_uri()}?rev={sha}"
     args = [
         "nix-instantiate",
@@ -113,7 +115,20 @@ def build(repo, sha, host, folder, roots):
         p = subprocess.run([*args, *flags], text=True, capture_output=True, check=False)
         if p.returncode:
             print(p.stderr, file=sys.stderr)
-            write(folder / "evaluation.json", refusal(p.stderr))
+            failure = refusal(p.stderr)
+            write(folder / "evaluation.json", failure)
+            write(
+                run / "status.json",
+                {
+                    "state": "incomplete",
+                    "reason": "insecure_package"
+                    if failure["status"] == "insecure"
+                    else "evaluation_failed",
+                    "sha": sha,
+                    "host": host,
+                    "packages": failure["packages"],
+                },
+            )
             raise ValueError("Nix refused evaluation or evaluation failed")
         return p.stdout.strip()
 
@@ -257,10 +272,8 @@ def collect(args, run, log, roots):
     write(run / "kev-ids.json", sorted(kev))
     for sha in commits:
         for host in hosts:
-            folder = run / sha / host
-            folder.mkdir(parents=True)
             print("build", sha, host, file=log, flush=True)
-            build(repo, sha, host, folder, roots)
+            build(repo, sha, host, run, roots)
     with tempfile.TemporaryDirectory(dir=run) as tmp:
         seed = Path(tmp) / "seed"
         seed.mkdir()

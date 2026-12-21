@@ -109,13 +109,14 @@ Run all checks manually:
 nix develop -c pre-commit run --all-files
 ```
 
-Evaluate every supported system, then build the native x86_64 lint and secret checks as CI does:
+Evaluate every supported system and build the native x86_64 checks used by CI.
 
 ```shell
 nix flake check --all-systems --no-build --no-update-lock-file
 nix build --no-link --no-update-lock-file \
   .#checks.x86_64-linux.pre-commit-check \
-  .#checks.x86_64-linux.chetter-sops-manifest
+  .#checks.x86_64-linux.chetter-sops-manifest \
+  .#checks.x86_64-linux.security-offline-tests
 ```
 
 The SOPS manifest check validates secret key paths in the encrypted files without private keys or
@@ -144,7 +145,8 @@ This repository uses GitHub Actions for automated testing:
 
 - **Flake Check**: Pure evaluation of all hosts and both supported Linux architectures' flake
   outputs
-- **Lint and Secret Validation**: Builds file lint/format checks and chetter's SOPS manifest
+- **Lint and Secret Validation**: Checks formatting, builds chetter's SOPS manifest and runs the
+  security scanner's offline tests with synthetic inputs
 - **Build Plans**: Evaluates build plans for eto, chetter, and virgil without building the full
   systems
 
