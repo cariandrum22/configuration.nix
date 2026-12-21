@@ -137,9 +137,10 @@ def describe(data, year, grype, env, log):
 
 
 def fresh(manifest, at, *, started=None):
-    for key in [manifest["captured"], manifest["grype"]["built"]]:
-        age = at - datetime.fromisoformat(key)
-        if age < timedelta(0) or age > timedelta(hours=24):
+    # Allow one delayed Grype publication without extending reuse of the other feeds.
+    for timestamp, hours in ((manifest["captured"], 24), (manifest["grype"]["built"], 48)):
+        age = at - datetime.fromisoformat(timestamp)
+        if age < timedelta(0) or age > timedelta(hours=hours):
             return False
     return manifest["year"] == (started or at).year
 
