@@ -2,8 +2,8 @@
 
 Run this optional check on a trusted x86_64 Linux builder. It builds the runtime closures of
 committed NixOS configurations without activating them. Keep reports private. They contain
-inventories, store paths, diagnostics and advisory IDs. No timer, CI gate, PR comment or deployment
-is installed.
+inventories, store paths, diagnostics and advisory IDs. CI runs only the synthetic tests. Live
+scans, notifications and deployment remain manual.
 
 ## Compare reviewed revisions
 
@@ -112,9 +112,10 @@ PY
 
 ## Tests and pin updates
 
-Run offline tests with `python3 -B -m unittest discover -s scripts/security`. For a private
-integration test, supply a fresh snapshot. The test builds GNU hello, runs the pinned workers and
-verifies their output in a temporary directory.
+Run offline tests with `python3 -B -m unittest discover -s scripts/security` or use the CI check
+`nix build --no-link .#checks.x86_64-linux.security-offline-tests`. For a private integration test,
+supply a fresh snapshot. The test builds GNU hello, runs the pinned workers and verifies their
+output in a temporary directory.
 
 ```sh
 python3 -B scripts/security/smoke.py --snapshot /path/to/first-run/data
