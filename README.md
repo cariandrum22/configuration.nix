@@ -26,6 +26,11 @@ Replace `<hostname>` with `eto`, `chetter`, or `virgil`.
 The checked-in hardware configurations allow pure evaluation; `--impure` is not needed for these
 hosts. Review the hardware configuration before deploying to a different machine.
 
+## Local vulnerability review
+
+See the [private scan guide](scripts/security/README.md) for comparing NixOS runtime closures across
+reviewed commits. Keep inventories and findings outside the repository.
+
 ## Development
 
 ### Setting Up Development Environment
