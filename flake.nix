@@ -282,9 +282,10 @@
                 enable = true;
               };
 
-              # Commit message
+              # Keep the commit hook independent of unstable Python dependency updates.
               commitizen = {
                 enable = true;
+                package = pkgs.commitizen;
                 stages = [ "commit-msg" ];
               };
             };

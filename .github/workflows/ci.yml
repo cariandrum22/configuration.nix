@@ -66,6 +66,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Nix
+        id: install
         # cachix/install-nix-action v31.10.6
         uses: cachix/install-nix-action@8aa03977d8d733052d78f4e008a241fd1dbf36b3
         with:
@@ -74,12 +75,17 @@ jobs:
             experimental-features = nix-command flakes
             trusted-users = root runner
 
-      - name: Build lint, SOPS and offline security checks
+      - name: Run offline security tests
         run: |
           nix build --no-link --no-update-lock-file --print-build-logs \
-            .#checks.x86_64-linux.pre-commit-check \
-            .#checks.x86_64-linux.chetter-sops-manifest \
             .#checks.x86_64-linux.security-offline-tests
+
+      - name: Build lint and SOPS checks
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          nix build --keep-going --no-link --no-update-lock-file --print-build-logs \
+            .#checks.x86_64-linux.pre-commit-check \
+            .#checks.x86_64-linux.chetter-sops-manifest
 
   build:
     name: Plan NixOS build (${{ matrix.host }})

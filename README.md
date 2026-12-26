@@ -145,15 +145,17 @@ This repository uses GitHub Actions for automated testing:
 
 - **Flake Check**: Pure evaluation of all hosts and both supported Linux architectures' flake
   outputs
-- **Lint and Secret Validation**: Checks formatting, builds chetter's SOPS manifest and runs the
-  security scanner's offline tests with synthetic inputs
+- **Lint and Secret Validation**: Runs the offline security tests with synthetic inputs in a
+  separate step. Lint and SOPS manifest validation still run after a test failure. Any failed check
+  fails the job.
 - **Build Plans**: Evaluates build plans for eto, chetter, and virgil without building the full
   systems
 
 All checks run on pull requests and pushes to the main branch. New PR pushes cancel superseded runs;
 running main-branch checks are not canceled. The CI uses Nix binary caches for dependencies, but is
 not a full NixOS build or boot test. Commit message validation runs through the local `commit-msg`
-hook.
+hook. The hook uses Commitizen from the stable Nixpkgs input to isolate it from changes to the
+unstable Python package set.
 
 ### Dependency Updates
 
