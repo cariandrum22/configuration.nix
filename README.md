@@ -198,3 +198,30 @@ nix flake update
 
 Update only one input with `nix flake update nixpkgs`. CI uses `--no-update-lock-file` to reject
 unlocked input changes instead of silently resolving new dependencies.
+
+### Manual FlakeHub cache trial
+
+The trial covers the public upstream SOPS helper and its build dependencies. Normal CI checks the
+helper derivation without requesting an OIDC token. The manual workflow uses Determinate Nix. It
+checks out just the lock and the standalone Nix expression. Keep host builds, secret material and
+private reports out of both trial jobs.
+
+Before dispatch, configure the `flakehub-cache-writer` and `flakehub-cache-reader` GitHub
+environments. Restrict deployments to main and require approval for writes. Confirm cache
+visibility, retention, cost and provider permissions. Both jobs request OIDC tokens. Environment
+names alone do not enforce read-only access at FlakeHub. Verify the effective access for each
+identity before running the trial. Leave the trial disabled if the access boundary cannot be
+confirmed.
+
+Run `FlakeHub helper trial` manually on main in the original repository.
+
+- For an approved upload, enable `populate`. The writer builds the helper with GitHub Actions cache
+  fallback disabled. After the writer job finishes, a fresh reader compares the expected output path
+  and NAR hash against a direct FlakeHub read and a restore with local builds disabled.
+- Repeat on the same commit with `populate` off (the default). Only the reader runs. It rejects a
+  configured post-build hook or an already present output, and retries the direct read briefly. A
+  missing cache entry fails the check. Compare the path, hash and timings across runs.
+
+A successful read verifies the remote bytes. It cannot establish which substituter served the
+restore or whether the entry was already cached before the upload. Stop dispatching to end the
+trial. Review cache retention and revoke trial access separately.
