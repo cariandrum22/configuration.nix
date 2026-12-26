@@ -1,0 +1,57 @@
+name: Check FlakeHub reader login
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  reader:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.fork
+    environment: flakehub-cache-reader
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Install Determinate Nix
+        # DeterminateSystems/determinate-nix-action v3.26.0
+        uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb
+        with:
+          diagnostic-endpoint: ""
+          summarize: false
+          extra-conf: |
+            allow-import-from-derivation = false
+            narinfo-cache-negative-ttl = 0
+
+      - name: Verify the installer's FlakeHub login
+        shell: python
+        run: |
+          import re
+          import subprocess
+
+          # The installer can log a warning and continue. Check its result without logging in again.
+          result = subprocess.run(
+              ["determinate-nixd", "status"], capture_output=True, text=True, errors="replace"
+          )
+          status = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+          flags = [s.strip() for s in status.splitlines() if s.strip().startswith("Logged in:")]
+          if result.returncode == 0 and flags == ["Logged in: true"]:
+              print("FlakeHub reader login succeeded.")
+              raise SystemExit(0)
+
+          # Keep account details, raw responses and credentials out of the status log.
+          reason = "Login status unavailable"
+          if result.returncode:
+              reason = f"Status command exited with {result.returncode}"
+          elif flags == ["Logged in: false"]:
+              reason = "Not logged in"
+          code = re.search(
+              r"(?i)\b(?:HTTP(?:/[\d.]+)?|status(?: code)?)[: =]+([45]\d\d)\b",
+              status + "\n" + result.stderr,
+          )
+          if code:
+              reason += f" (HTTP {code[1]})"
+          print(f"::error::FlakeHub reader login failed. {reason}. See installer logs.")
+          raise SystemExit(1)

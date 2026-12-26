@@ -161,6 +161,21 @@ running main-branch checks are not canceled. The CI uses Nix binary caches for d
 not a full NixOS build or boot test. Commit message validation runs through the local `commit-msg`
 hook.
 
+### Manual FlakeHub reader login check
+
+After the workflow is on the default branch, confirm that the `flakehub-cache-reader` environment
+still allows only the `main` branch. In Actions, run **Check FlakeHub reader login** on `main` in
+the original repository. Pull requests do not run this check.
+
+The installer attempts login on a fresh runner. The next step reads `determinate-nixd status` once.
+A failed command, missing login or unrecognized status fails the job. For a rejection, check the
+installer's **Logging in to FlakeHub** group for the original diagnostic. The status check prints
+only the outcome and, when available, an HTTP error code. Keep debug logging off.
+
+Success confirms login for this reader environment. Writer login, cache permissions, visibility and
+retention still need separate verification. The workflow does not check out the repository, build a
+package or run a cache action.
+
 ### Dependency Updates
 
 **Nix flake inputs** are automatically updated daily via automated PR workflow.
