@@ -1,0 +1,71 @@
+name: FlakeHub helper trial
+
+on:
+  workflow_dispatch:
+    inputs:
+      populate:
+        description: Allow the cache action to upload the helper and its build dependencies
+        type: boolean
+        required: true
+        default: false
+
+permissions: {}
+
+jobs:
+  helper:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out only the dependency definition and public pins
+        # actions/checkout v6.0.2
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /flake.lock
+            /.github/ci/flakehub-sops.nix
+
+      - name: Install Determinate Nix
+        # DeterminateSystems/determinate-nix-action v3.26.0
+        uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb
+        with:
+          diagnostic-endpoint: ""
+          summarize: false
+
+      - name: Enable cache uploads for the isolated build
+        if: inputs.populate
+        # DeterminateSystems/flakehub-cache-action v3.26.0
+        uses: DeterminateSystems/flakehub-cache-action@b3880bad5943bf8b201424119330c1af68998888
+        with:
+          use-gha-cache: disabled
+          diagnostic-endpoint: ""
+
+      - name: Build the upstream helper
+        if: inputs.populate
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=$(nix build --no-link --print-out-paths --file .github/ci/flakehub-sops.nix)
+          test -x "$out/bin/sops-install-secrets"
+          printf '%s %s\n' "$out" "$(nix hash path "$out")"
+
+      - name: Check the remote entry and restore without a local build
+        if: ${{ !inputs.populate }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          expr=.github/ci/flakehub-sops.nix
+          out=$(nix eval --raw --file "$expr" outPath)
+          test ! -e "$out"
+          # Read the NAR from FlakeHub even if another substituter offers the same path.
+          remote=$(nix store dump-path --store https://cache.flakehub.com "$out" \
+            | nix hash file /dev/stdin)
+          nix build --max-jobs 0 --builders "" --no-link --file "$expr"
+          test -x "$out/bin/sops-install-secrets"
+          test "$(nix hash path "$out")" = "$remote"
+          printf '%s %s\n' "$out" "$remote"
