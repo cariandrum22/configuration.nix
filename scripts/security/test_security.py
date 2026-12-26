@@ -367,6 +367,37 @@ class Results(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.observe()
 
+    def test_recovery_requires_a_unique_valid_derivation_in_the_sbom(self):
+        for valid, recovered in [
+            (REF, {"/out": REF}),
+            (REF + "\n" + REF, {"/out": REF}),
+            ("", {}),
+            ("/other.drv", {}),
+            (REF + "\n/other.drv", {}),
+        ]:
+            with self.subTest(valid=valid), patch.object(Path, "is_file", return_value=True):
+                with patch.object(scan, "output", return_value=valid):
+                    scan.capture_derivers(self.folder)
+                self.assertEqual(read(self.folder / "derivers.json")["recovered"], recovered)
+
+    def test_ambiguous_derivers_remain_unresolved_in_either_csv_order(self):
+        self.watch["selected"]["demo"] = {**PACKAGE, "outputs": ["/out"], "advisories": []}
+        other = dict(self.component, component_id="/other.drv", drv_path="/other.drv")
+        for components in ([other, self.component], [self.component, other]):
+            self.csv(components)
+            with (
+                patch.object(Path, "is_file", return_value=True),
+                patch.object(scan, "output", return_value="/other.drv\n" + REF) as query,
+            ):
+                scan.capture_derivers(self.folder)
+            query.assert_called_once_with("nix-store", "--query", "--valid-derivers", "/out")
+            counts, _ = self.observe()
+            self.assertEqual(counts["missingWatchEvidence"], ["demo"])
+            coverage = read(self.folder / "coverage.json")
+            self.assertEqual(coverage["ambiguous"], {"/out": [REF, "/other.drv"]})
+            self.assertEqual(coverage["recovered"], {})
+            self.assertIn("/out", coverage["unresolved"])
+
     def test_unresolved_watched_package_requests_review(self):
         self.grype["matches"] = []
         self.row["scanners"] = ["vulnix"]

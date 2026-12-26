@@ -65,7 +65,10 @@ exit status. No result grants approval. Use `report.md` and `summary.json` for c
   scanner leaves the insecure-package policy in place.
 - `paths.json`, `inventory.json`, `derivers.json` and `coverage.json` cover output membership, NAR
   hashes, missing derivations and verified alternatives. All outputs of watched packages are
-  considered. An attribute alone cannot establish that a package was selected or deployed.
+  considered. An attribute alone cannot establish that a package was selected or deployed. For a
+  missing derivation, recovery requires one valid store derivation that also appears in the SBOM for
+  that output. Multiple valid derivations are recorded under `ambiguous` and stay unresolved
+  regardless of SBOM row order. A watched output with this gap requires review.
 - `sbom.cdx.json`, `sbom.csv`, `grype.json`, `vulnix.json`, return codes and stderr are raw inputs.
   For the derived `evidence.json` and `findings.sarif`, a copy of each Grype artifact receives its
   SBOM reference only after checking unique ID, name and version. Reconciliation verifies raw

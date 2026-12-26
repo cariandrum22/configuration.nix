@@ -174,19 +174,30 @@ def capture_derivers(folder):
         p for p, v in paths.items() if v.get("deriver") and not Path(v["deriver"]).is_file()
     )
     gaps = set(missing + absent)
-    recovered = {}
+    candidates = {}
     with (folder / "sbom.csv").open(newline="") as handle:
         for row in csv.DictReader(handle):
             drv = row["store_path"]
             if not drv.endswith(".drv") or not Path(drv).is_file():
                 continue
-            for candidate in gaps.intersection(json.loads(row["output_paths_json"])):
-                valid = output("nix-store", "--query", "--valid-derivers", candidate)
-                if drv in valid.splitlines():
-                    recovered[candidate] = drv
+            for path in gaps.intersection(json.loads(row["output_paths_json"])):
+                candidates.setdefault(path, set()).add(drv)
+    recovered = {}
+    ambiguous = {}
+    for path in sorted(candidates):
+        valid = set(output("nix-store", "--query", "--valid-derivers", path).splitlines())
+        if len(valid) > 1:
+            ambiguous[path] = sorted(valid)
+        elif len(valid) == 1 and valid <= candidates[path]:
+            recovered[path] = next(iter(valid))
     write(
         folder / "derivers.json",
-        {"unknownDeriver": missing, "missingDrv": absent, "recovered": recovered},
+        {
+            "unknownDeriver": missing,
+            "missingDrv": absent,
+            "recovered": recovered,
+            "ambiguous": ambiguous,
+        },
     )
 
 
