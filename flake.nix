@@ -7,7 +7,7 @@
     nixos-wsl.url = "github:nix-community/NixOS-WSL/main";
     pre-commit-hooks = {
       url = "github:cachix/git-hooks.nix";
-      inputs.nixpkgs.follows = "nixpkgs-unstable";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
     sops-nix = {
       url = "github:Mic92/sops-nix";
@@ -112,10 +112,7 @@
             src = ./.;
             hooks = {
               # Nix
-              nixfmt = {
-                enable = true;
-                package = nixpkgs.legacyPackages.${system}.nixfmt;
-              };
+              nixfmt.enable = true;
               deadnix = {
                 enable = true;
                 settings = {
