@@ -127,6 +127,16 @@ nix build --keep-going --no-link --no-update-lock-file --print-build-logs \
 The SOPS manifest check validates secret key paths in the encrypted files without private keys or
 decryption. It does not test whether the target host can decrypt the secrets.
 
+The flake check job also compares the standalone SOPS helper with the package selected by the host.
+Run this check after updating either input or changing how the host selects the helper.
+
+```shell
+helper=$(nix eval --raw --file .github/ci/flakehub-sops.nix drvPath)
+selected=$(nix eval --raw --no-update-lock-file \
+  .#nixosConfigurations.chetter.config.sops.package.drvPath)
+test -n "$helper" && test "$helper" = "$selected"
+```
+
 Plan a host build, then do a full build before deploying:
 
 ```shell

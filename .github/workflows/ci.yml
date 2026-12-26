@@ -46,6 +46,15 @@ jobs:
       - name: Check flake
         run: nix flake check --all-systems --no-build --no-update-lock-file
 
+      - name: Check standalone SOPS helper against the host configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          helper=$(nix eval --raw --file .github/ci/flakehub-sops.nix drvPath)
+          selected=$(nix eval --raw --no-update-lock-file \
+            .#nixosConfigurations.chetter.config.sops.package.drvPath)
+          test "$helper" = "$selected"
+
   lint-and-format:
     name: Lint and secret validation
     runs-on: ubuntu-24.04
