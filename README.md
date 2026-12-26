@@ -46,8 +46,9 @@ This provides:
 - nil (Nix Language Server for IDE integration)
 - Pre-commit hooks for code quality
 
-The shell and CI use the same locked pre-commit runner. Re-enter `nix develop` after updating
-`flake.lock` or hook configuration to refresh the installed Git hooks.
+The shell and CI use the same locked pre-commit runner. The hooks follow the stable Nixpkgs input,
+so an update to the unstable input cannot independently change their Python dependencies. Re-enter
+`nix develop` after updating `flake.lock` or hook configuration to refresh the installed Git hooks.
 
 ### Pre-commit Hooks
 
