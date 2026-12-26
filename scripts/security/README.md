@@ -110,6 +110,141 @@ print(dest)
 PY
 ```
 
+## Review repository findings offline
+
+Use `triage.py` to compare an ordered history of saved scan reports for one host with records
+supplied by a reviewer. It reads local Git objects and private files. It never runs a scanner or
+updates the ledger. The report has no effect on CI, notifications, deployment or approval. Live
+machines have a separate history that this tool cannot observe.
+
+### Prepare a private ledger
+
+Use Python 3.11 or later and Git. Run the tool from a separately reviewed checkout. Fetch
+`origin/main` in the target repository and verify its history before use. The tool only accepts the
+first source of each run, and only if the commit is on the first-parent chain of that local ref. A
+merged branch tip can still be a second parent. Use a scan of the merge commit in that case.
+
+Keep the ledger, run directories and output outside Git. Retain the original ledger and each
+revision of it under separate access control. A local file cannot prove who approved a record or
+prevent the same writer from rewriting history. Keep the reviewer records, trusted script versions
+and expected digests beyond the proposal writer's control.
+
+For each accepted baseline, save the SHA-256 of the completed run's `status.json` independently.
+Verify that value before adding it to the ledger. It pins the checksum manifest, which pins the
+files read for this projection. The tool checks those files, the Git tree and the lock digest.
+Retain the full run for a separate audit of raw scanner results. Generating a fresh digest from
+untrusted files cannot establish their authenticity.
+
+Start with a ledger like this one. Replace the example host, absolute path and digest. Use one
+ledger per host. Add runs in chronological order. A later scan of the same commit is valid.
+Overlapping runs, duplicate runs, incomplete scans and backward revision changes are rejected.
+
+```json
+{
+  "version": 1,
+  "host": "example",
+  "runs": [{ "path": "/private/run-one", "statusSha256": "<64 hex digits>" }],
+  "assessments": [],
+  "deferrals": [],
+  "resolutions": []
+}
+```
+
+Choose a report time with an explicit offset at or after the last included event. For an older
+report use the corresponding ledger revision. The destination must be a new directory with an
+existing private parent. The following commands assume the ledger is already in place.
+
+```sh
+state="$HOME/.local/state/nixos-security"
+python3 -B scripts/security/triage.py --repo /path/to/checkout \
+  --ledger "$state/ledger.json" --at 2026-01-05T00:00:00Z --out "$state/review-one"
+```
+
+Exit 0 means a report was written. Exit 2 means the projection failed. Inspect `report.json` in the
+new directory. Match `history` against the expected baselines before relying on the result. The tool
+cannot detect a missing run outside the supplied ledger. A `review_required` scan retains its
+coverage warning. Neither a successful projection nor a lower count resolves that warning.
+
+### Read the report
+
+- `counts` counts occurrences and unbound component rows. A single scanner finding may span several
+  derivations. `observedAssessments` and `observedDeferrals` describe currently observed
+  occurrences. Patch-filtered rows and KEV flags stay visible in `observation.candidate`.
+- `observation.findingId` binds the advisory, package, version, sorted patch paths, derivation and
+  in-closure outputs with their NAR hashes. It survives unrelated system updates and rescoring. The
+  scanner's aggregate `candidate.finding` alone is insufficient for review.
+- `referenceOnly` points to other reviewed findings sharing the advisory, name, version and patch
+  paths. Compare the old and new builds before recording another assessment. These references never
+  carry a decision. A patch path alone cannot prove the effect of a patch.
+- `unbound` contains the latest ambiguous or unattributed rows. Only a direct component reference
+  with a matching package identity and verified derivation for every selected output receives a
+  finding ID. Investigate missing or contradictory metadata separately.
+- An `occurrenceId` binds the host, exact finding and first observation in the supplied history.
+  `first` and `last` identify the corresponding run digests. A missing match leaves the occurrence
+  open as `not_detected` and retains its last observation. Only explicit verification can close it.
+  A return after closure starts a new occurrence.
+
+### Record a review
+
+Copy identifiers from the report into a new revision of the private ledger. Example array entries
+below illustrate three distinct actions. Use real evidence references and the actual review time.
+Include one record per key in each array. A second conflicting record, unknown identifier, extra
+field or invalid interval stops the projection.
+
+```json
+{
+  "assessments": [
+    {
+      "findingId": "<observation.findingId>",
+      "status": "affected",
+      "at": "2026-01-02T10:00:00Z",
+      "expires": "2026-02-02T10:00:00Z",
+      "reviewer": "example-reviewer",
+      "reason": "Reviewed the build and its patch set",
+      "evidence": "private/build-review"
+    }
+  ],
+  "deferrals": [
+    {
+      "occurrenceId": "<occurrenceId>",
+      "due": "2026-01-03T10:00:00Z",
+      "at": "2026-01-02T11:00:00Z",
+      "expires": "2026-01-05T10:00:00Z",
+      "reviewer": "example-reviewer",
+      "reason": "Wait for a scheduled maintenance window",
+      "evidence": "private/decision"
+    }
+  ],
+  "resolutions": [
+    {
+      "occurrenceId": "<occurrenceId>",
+      "statusSha256": "<digest of a later complete baseline>",
+      "at": "2026-01-04T10:00:00Z",
+      "reviewer": "example-reviewer",
+      "reason": "Verified removal of the old outputs in the new configuration",
+      "evidence": "private/removal-review"
+    }
+  ]
+}
+```
+
+An assessment records a technical conclusion about an exact build. Use `affected`, `not_affected`,
+`under_investigation` or `fixed`. The same assessment can be referenced by another host ledger with
+the same finding. Keep exposure and operational decisions host-specific.
+
+A deferral records a human decision for one occurrence. It preserves the original `due` time. Both
+kinds of record are current for `at <= report time < expires`. Expiry requires no new scan. A
+deferral ends on closure and never transfers to a recurrence. Neither type of record changes
+observations or authorizes execution.
+
+A resolution needs a later `observed` baseline in the ledger with the finding absent and all its old
+outputs gone from the closure. Record the verification after that scan finishes and before the next
+one starts. A `fixed` assessment, candidate, evidence gap or disappearance alone cannot close an
+occurrence. Closure applies only to repository history. Verify each running system separately.
+
+Stop using the command to roll back this workflow. Retain private evidence and review history
+according to your retention requirements.
+
 ## Tests and pin updates
 
 Run offline tests with `python3 -B -m unittest discover -s scripts/security` or use the CI check

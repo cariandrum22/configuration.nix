@@ -29,7 +29,10 @@ hosts. Review the hardware configuration before deploying to a different machine
 ## Local vulnerability review
 
 See the [private scan guide](scripts/security/README.md) for comparing NixOS runtime closures across
-reviewed commits. Keep inventories and findings outside the repository.
+reviewed commits. Use the
+[offline review guide](scripts/security/README.md#review-repository-findings-offline) to track
+findings and time-limited deferrals. Keep inventories, findings and decisions outside the
+repository.
 
 ## Development
 
