@@ -102,11 +102,13 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
-          security-offline-tests = pkgs.runCommand "security-offline-tests" { } ''
-            cd ${./scripts/security}
-            ${pkgs.python3}/bin/python3 -B -m unittest test_security
-            touch "$out"
-          '';
+          security-offline-tests =
+            pkgs.runCommand "security-offline-tests" { nativeBuildInputs = [ pkgs.gitMinimal ]; }
+              ''
+                cd ${./scripts/security}
+                ${pkgs.python3}/bin/python3 -B -m unittest discover -s .
+                touch "$out"
+              '';
 
           pre-commit-check = inputs.pre-commit-hooks.lib.${system}.run {
             src = ./.;

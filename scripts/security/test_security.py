@@ -13,6 +13,7 @@ from unittest.mock import patch
 import report
 import scan
 import snapshot
+import triage
 import worker
 from snapshot import read, write
 
@@ -309,6 +310,28 @@ class Results(unittest.TestCase):
         self.assertEqual(len(delta["new"]), 1)
         self.assertEqual(len(report.compare(rows, [])["noLongerDetected"]), 1)
 
+    def test_triage_consumes_generated_reports_including_filtered_rows(self):
+        paths = read(self.folder / "paths.json")
+        paths["/out"]["deriver"] = REF
+        write(self.folder / "paths.json", paths)
+        for filtered in (False, True):
+            if filtered:
+                self.row["suppressed_by_patch_evidence"] = True
+                self.component.update(suppressed_by_patch_evidence=True, patches=[CVE + ".patch"])
+                self.csv([self.component])
+                write(self.folder / "findings.sarif", {"runs": [{"results": []}]})
+            self.observe()
+            (row,) = triage.components(
+                read(self.folder / "candidates.json"),
+                read(self.folder / "evidence.json"),
+                read(self.folder / "paths.json"),
+                read(self.folder / "coverage.json"),
+            )
+            self.assertTrue(row["findingId"])
+            self.assertEqual(row["outputs"], {"/out": "output"})
+            self.assertTrue(row["candidate"]["kev"])
+            self.assertEqual(row["candidate"]["patchFiltered"], filtered)
+
     def test_grype_ref_is_derived_without_touching_raw(self):
         raw = json.dumps(self.grype)
         bound = json.loads(worker.bind_grype(raw, self.sbom))
@@ -397,6 +420,13 @@ class Results(unittest.TestCase):
             self.assertEqual(coverage["ambiguous"], {"/out": [REF, "/other.drv"]})
             self.assertEqual(coverage["recovered"], {})
             self.assertIn("/out", coverage["unresolved"])
+            (row,) = triage.components(
+                read(self.folder / "candidates.json"),
+                read(self.folder / "evidence.json"),
+                read(self.folder / "paths.json"),
+                coverage,
+            )
+            self.assertIsNone(row["findingId"])
 
     def test_unresolved_watched_package_requests_review(self):
         self.grype["matches"] = []
