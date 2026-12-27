@@ -1,11 +1,15 @@
 """Reuse direct build evidence from successful CI runs, one host at a time."""
 
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import full_build as trial
 
@@ -13,10 +17,53 @@ WORKFLOW = ".github/workflows/ci.yml"
 JOB = "Build NixOS systems"
 VERIFIER_FILES = (WORKFLOW, trial.WORKFLOW, ".github/ci")
 SHA = re.compile(r"[0-9a-f]{40}")
+MAX_LOG_BYTES = 16 * 1024 * 1024
 
 
 def api(endpoint):
     return json.loads(trial.read("gh", "api", endpoint))
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def download_log(repo, job_id):
+    """Read logs as data. Authenticate only the initial GitHub API request."""
+    trial.require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)
+                  and type(job_id) is int and job_id > 0, "Invalid log identity")
+    try:
+        token = os.environ.get("GH_TOKEN") or trial.read("gh", "auth", "token")
+        request = Request(f"https://api.github.com/repos/{repo}/actions/jobs/{job_id}/logs", headers={
+            "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+            "User-Agent": "nixos-build-ci",
+        })
+        opener = build_opener(NoRedirect)
+        for _ in range(6):
+            try:
+                with opener.open(request, timeout=30) as response:
+                    trial.require(response.status == 200, "CI log download failed")
+                    data = response.read(MAX_LOG_BYTES + 1)
+                    trial.require(len(data) <= MAX_LOG_BYTES, "CI log exceeds size limit")
+                    return data.decode("utf-8")
+            except HTTPError as response:
+                with response:
+                    trial.require(response.code in (301, 302, 303, 307, 308), "CI log download failed")
+                    location = response.headers.get("Location")
+                    trial.require(location, "Missing CI log redirect")
+                    destination = urljoin(request.full_url, location)
+                    parts = urlsplit(destination)
+                    trial.require(parts.scheme == "https" and parts.hostname
+                                  and parts.username is None and parts.password is None
+                                  and not parts.fragment, "Unsafe CI log redirect")
+                    # Create a new request with no credentials, even for same-host redirects.
+                    request = Request(destination, headers={"User-Agent": "nixos-build-ci"})
+        raise trial.TrialError("Too many CI log redirects")
+    except (trial.TrialError, OSError, ValueError, http.client.HTTPException,
+            subprocess.CalledProcessError):
+        # Exception URLs can contain signed query parameters. Keep them private.
+        raise trial.TrialError("CI log download unavailable") from None
 
 
 def commit(rev):
@@ -86,9 +133,7 @@ def evidence(run, repo, head, authority):
         and isinstance(job["id"], int) and job["id"] > 0,
         "Expected a successful actual build",
     )
-    target, verifier, built = receipt(trial.read(
-        "gh", "api", f"repos/{repo}/actions/jobs/{job['id']}/logs"
-    ))
+    target, verifier, built = receipt(download_log(repo, job["id"]))
     commit(target)
     commit(verifier)
     if run["event"] == "push":

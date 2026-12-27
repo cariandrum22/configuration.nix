@@ -193,6 +193,10 @@ followed. Missing or expired logs, inaccessible commits, missing permissions and
 cause the affected hosts to be built again. The bounded history may eventually cause a refresh build
 even when the configuration is unchanged.
 
+Job logs are fetched as data over HTTPS so terminal control characters cannot make the CLI reject an
+otherwise valid log. Only the initial GitHub API request carries authentication. Redirected log
+downloads carry no Authorization header, and signed download URLs stay out of diagnostics.
+
 The job records commit IDs, selected host names, source run IDs and aggregate measurements.
 Derivations, inventories and raw Nix diagnostics stay on the disposable runner. History access
 finishes and the API token is removed before Nix evaluation. No artifact or binary cache is

@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import os
 import subprocess
@@ -6,6 +7,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from email.message import Message
+from urllib.request import HTTPSHandler, ProxyHandler, build_opener
+from urllib.response import addinfourl
 
 import ci_full_build as ci
 import full_build as trial
@@ -20,6 +24,78 @@ def log(target, verifier, hosts):
         "CI receipt — 1", f"CI target — {target}", f"CI verifier — {verifier}",
         *(f"CI built host — {host}" for host in hosts),
     ])
+
+
+class LogDownloadTests(unittest.TestCase):
+    def download(self, replies, calls):
+        class FixtureHTTPS(HTTPSHandler):
+            def https_open(self, request):
+                calls.append(request)
+                status, headers, body = replies.pop(0)
+                message = Message()
+                for name, value in headers.items():
+                    message[name] = value
+                response = addinfourl(io.BytesIO(body), message, request.full_url, status)
+                response.msg = "Fixture"
+                return response
+
+        opener = build_opener(ci.NoRedirect, ProxyHandler({}), FixtureHTTPS())
+        with patch.dict(os.environ, GH_TOKEN="fixture-token"), \
+                patch.object(ci, "build_opener", return_value=opener):
+            return ci.download_log("owner/repo", 123)
+
+    def test_cross_host_redirect_preserves_ansi_and_drops_authorization(self):
+        body = b"\x1b[32mcolored log\x1b[0m\n" + log("a" * 40, "b" * 40, ["eto"]).encode()
+        calls = []
+        result = self.download([
+            (302, {"Location": "https://storage.example.invalid/log?sig=fixture"}, b""),
+            (200, {}, body),
+        ], calls)
+        self.assertEqual(result.encode(), body)
+        self.assertEqual(calls[0].get_header("Authorization"), "Bearer fixture-token")
+        self.assertIsNone(calls[1].get_header("Authorization"))
+        self.assertEqual(ci.receipt(result), ("a" * 40, "b" * 40, ["eto"]))
+
+    def test_credentials_are_absent_on_every_additional_redirect(self):
+        calls = []
+        self.assertEqual(self.download([
+            (302, {"Location": "/temporary"}, b""),
+            (307, {"Location": "https://storage.example.invalid/log"}, b""),
+            (200, {}, b"log"),
+        ], calls), "log")
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(r.get_header("Authorization") is None for r in calls[1:]))
+
+    def test_missing_location_downgrade_credentials_and_fragment_are_rejected(self):
+        for location in (None, "http://storage.example.invalid/log", "file:///private",
+                          "https://user:password@storage.example.invalid/log",
+                          "https://storage.example.invalid/log#fragment"):
+            calls = []
+            headers = {"Location": location} if location else {}
+            with self.subTest(location=location), self.assertRaises(ci.trial.TrialError):
+                self.download([(302, headers, b"")], calls)
+            self.assertEqual(len(calls), 1)
+
+    def test_unauthorized_missing_oversize_and_redirect_loop_are_not_evidence(self):
+        for status in (401, 403, 404, 500):
+            with self.subTest(status=status), self.assertRaises(ci.trial.TrialError) as error:
+                self.download([(status, {}, b"private response")], [])
+            self.assertNotIn("private", str(error.exception))
+            self.assertNotIn("fixture-token", str(error.exception))
+        with patch.object(ci, "MAX_LOG_BYTES", 4), self.assertRaises(ci.trial.TrialError):
+            self.download([(200, {}, b"12345")], [])
+        calls = []
+        with self.assertRaises(ci.trial.TrialError):
+            self.download([(302, {"Location": "/loop"}, b"")] * 6, calls)
+        self.assertEqual(len(calls), 6)
+
+    def test_timeout_diagnostics_and_signed_urls_are_private(self):
+        with patch.dict(os.environ, GH_TOKEN="fixture-token"), \
+                patch.object(ci, "build_opener") as opener:
+            opener.return_value.open.side_effect = TimeoutError("https://private.invalid?sig=private")
+            with self.assertRaises(trial.TrialError) as error:
+                ci.download_log("owner/repo", 123)
+        self.assertEqual(str(error.exception), "CI log download unavailable")
 
 
 class ReceiptTests(unittest.TestCase):
@@ -53,7 +129,7 @@ class HistoryTests(unittest.TestCase):
                 patch.object(ci, "commit", side_effect=lambda sha: sha), \
                 patch.object(ci, "ancestor", return_value=True), \
                 patch.object(ci, "same_verifier", return_value=True), \
-                patch.object(trial, "read", return_value=log(self.sha, self.sha, ["eto"])):
+                patch.object(ci, "download_log", return_value=log(self.sha, self.sha, ["eto"])):
             result = ci.evidence(run or self.run, "owner/repo", self.sha, self.sha)
             self.assertIn("/attempts/2/jobs", api.call_args.args[0])
             return result
@@ -219,6 +295,7 @@ class GitProvenanceTests(unittest.TestCase):
             return log(target or self.target, self.base, ["eto"])
 
         with patch.object(ci, "api", return_value=dict(total_count=1, jobs=[job])), \
+                patch.object(ci, "download_log", return_value=log(target or self.target, self.base, ["eto"])), \
                 patch.object(trial, "read", side_effect=read):
             return ci.evidence(run, "owner/repo", self.head, self.head)
 
