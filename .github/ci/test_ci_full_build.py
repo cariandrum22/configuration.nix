@@ -202,6 +202,44 @@ class SelectionTests(unittest.TestCase):
         with patch.object(trial, "evaluate", side_effect=trial.TrialError("Unavailable")):
             self.assertEqual(ci.choose(self.current, records, trial.evaluate), (self.current, {}))
 
+    def test_many_mismatches_have_a_fixed_evaluation_budget(self):
+        records = [dict(run=n + 1, target=str(n), hosts=list(trial.HOSTS)) for n in range(20)]
+        other = {h: [h + "-different.drv", h + "-different-output"] for h in trial.HOSTS}
+        with patch.object(trial, "evaluate", return_value=other) as evaluate:
+            self.assertEqual(ci.choose(self.current, records, evaluate), (self.current, {}))
+        self.assertEqual(evaluate.call_count, 3)
+        self.assertEqual([c.args[0] for c in evaluate.call_args_list], ["0", "1", "2"])
+
+    def test_failed_and_duplicate_targets_cannot_exceed_the_budget(self):
+        records = [dict(run=n + 1, target=str(n // 3), hosts=list(trial.HOSTS))
+                    for n in range(20)]
+        with patch.object(trial, "evaluate", side_effect=trial.TrialError("Unavailable")) as evaluate:
+            self.assertEqual(ci.choose(self.current, records, evaluate), (self.current, {}))
+        self.assertEqual(evaluate.call_count, 3)
+        self.assertEqual([c.args[0] for c in evaluate.call_args_list], ["0", "1", "2"])
+
+    def test_shared_evaluation_keeps_each_records_built_host_scope(self):
+        records = [dict(run=123, target="shared", hosts=["eto"]),
+                    dict(run=124, target="shared", hosts=["chetter"])]
+        with patch.object(trial, "evaluate", return_value=self.current) as evaluate:
+            selected, reused = ci.choose(self.current, records, evaluate)
+        evaluate.assert_called_once_with("shared", baseline=True)
+        self.assertEqual(selected, {"virgil": self.current["virgil"]})
+        self.assertEqual(reused, dict(eto=123, chetter=124))
+
+    def test_cached_target_can_supply_another_hosts_evidence_after_the_limit(self):
+        previous = copy.deepcopy(self.current)
+        previous["eto"][0] += "-old"
+        records = [dict(run=n + 1, target=str(n), hosts=["eto"])
+                    for n in range(3)]
+        records.extend([dict(run=4, target="not-evaluated", hosts=list(trial.HOSTS)),
+                        dict(run=5, target="0", hosts=["chetter"])])
+        with patch.object(trial, "evaluate", return_value=previous) as evaluate:
+            selected, reused = ci.choose(self.current, records, evaluate)
+        self.assertEqual(evaluate.call_count, 3)
+        self.assertEqual(set(selected), {"eto", "virgil"})
+        self.assertEqual(reused, dict(chetter=5))
+
 
 class ExecutionTests(unittest.TestCase):
     def test_plan_removes_token_before_nix_and_checks_verifier_checkout(self):

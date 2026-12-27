@@ -18,6 +18,7 @@ JOB = "Build NixOS systems"
 VERIFIER_FILES = (WORKFLOW, trial.WORKFLOW, ".github/ci")
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_LOG_BYTES = 16 * 1024 * 1024
+MAX_BASELINE_EVALUATIONS = 3
 
 
 def api(endpoint):
@@ -167,12 +168,23 @@ def history(repo, head, authority):
 def choose(current, records, evaluate):
     selected = current.copy()
     reused = {}
+    evaluated = {}
     for record in records:
+        if not selected:
+            break
         if not set(record["hosts"]) & selected.keys():
             continue
-        try:
-            previous = evaluate(record["target"], baseline=True)
-        except (trial.TrialError, OSError, subprocess.SubprocessError):
+        target = record["target"]
+        if target not in evaluated:
+            if len(evaluated) >= MAX_BASELINE_EVALUATIONS:
+                continue
+            evaluated[target] = None
+            try:
+                evaluated[target] = evaluate(target, baseline=True)
+            except (trial.TrialError, OSError, subprocess.SubprocessError):
+                continue
+        previous = evaluated[target]
+        if previous is None:
             continue
         for host in record["hosts"]:
             if host in selected and previous[host] == current[host]:
