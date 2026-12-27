@@ -11,6 +11,24 @@
   ...
 }:
 
+let
+  # Linux 7.4 removed snd_card_free_on_error. Drop this backport after NixOS/nixpkgs#606604.
+  xoneCompat = final: prev: {
+    xone =
+      if prev.xone.version == "0.5.8" && final.kernel.kernelAtLeast "7.4" then
+        prev.xone.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [
+            (pkgs.fetchpatch {
+              name = "xone-linux-7.4.patch";
+              url = "https://github.com/dlundqvist/xone/commit/5c25ad899d239549cbcecb2569425faf9d84a5e1.patch";
+              hash = "sha256-7GOOeDZ1pHhiHT5ufAhUtjuQfnA9V9H1z3TSgYUeCIk=";
+            })
+          ];
+        })
+      else
+        prev.xone;
+  };
+in
 {
   imports = [
     ../system/nix.nix
@@ -23,7 +41,7 @@
 
   # WSL uses the kernel supplied by Windows.
   boot.kernelPackages = lib.mkIf (hostType != "wsl") (
-    lib.mkDefault pkgs.unstable.linuxPackages_latest
+    lib.mkDefault (pkgs.unstable.linuxPackages_latest.extend xoneCompat)
   );
 
   # Base modules configuration
