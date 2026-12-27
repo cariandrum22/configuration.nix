@@ -125,6 +125,14 @@ in
         message = "Security collector interfaces must be literal interface names.";
       }
       {
+        assertion = lib.any (x: lib.elem x config.nix.settings.allowed-users) [
+          "*"
+          "nixos-security"
+          "@nixos-security"
+        ];
+        message = "Security collection requires an allowed collector user; explicitly admit nixos-security when allowed-users is restricted.";
+      }
+      {
         assertion =
           !lib.any (
             x:
@@ -157,7 +165,6 @@ in
       extraGroups = [ ];
     };
     nix.settings = {
-      allowed-users = lib.mkAfter [ "nixos-security" ];
       sandbox = true;
       experimental-features = lib.mkAfter [
         "nix-command"

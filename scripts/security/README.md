@@ -316,12 +316,17 @@ collection, resource measurements and restart tests succeed.
 
 **Enabling the service also restricts the shared Nix daemon and its builders.** Both the collector
 and `nix-daemon.service` deny private, link-local and unique-local IP ranges and allow only
-explicitly listed uplinks plus loopback. Their private mount namespaces use public DNS resolvers.
-This can break private fixed-output fetches in other Nix builds. Host VPN services and host DNS are
+explicitly listed uplinks plus loopback. Their private mount namespaces expose a `resolv.conf` with
+public DNS resolvers for direct DNS lookups, including sandboxed fixed-output builds. Processes that
+can access the host's nscd socket may still resolve through the host's DNS configuration; the
+resolver mount does not isolate that path. Qualify both resolution paths on the actual host. This
+can break private fixed-output fetches in other Nix builds. Host VPN services and host DNS are
 unchanged. Do not remove the daemon restrictions to make collection pass. Use a separately qualified
 builder if this shared policy is unsuitable.
 
-The dedicated `nixos-security` user is an allowed Nix user and has no supplementary groups. It must
+The dedicated `nixos-security` user has no supplementary groups. The module preserves
+`allowed-users`, including its default `*`. If an operator restricts that list, explicitly include
+`nixos-security` or `@nixos-security`; otherwise enabling the module fails evaluation. The user must
 never appear in `trusted-users`, directly, through its group or through a wildcard. The daemon must
 use sandboxing without extra host paths or an upload hook. Memory and scheduling restrictions on the
 collector do not bound daemon builders. Client calls request one build job and two cores; measure
@@ -335,9 +340,13 @@ is necessary, and packet-level tests are still required. Loopback remains allowe
 NVD mirror; this service is not a complete isolation boundary for arbitrary hostile code.
 
 Run the synthetic VM qualification locally. Ordinary CI evaluates this check but does not boot the
-VM. It tests file access denial, private-address and VPN-interface denial for the unprivileged
-process and an actual daemon fixed-output build, and `unshare -Urn` with its loopback mirror. It
-uses only synthetic peers and files and does not activate any host configuration.
+VM. Evaluation checks preserve default and explicit daemon access policies and reject a restricted
+policy that excludes the collector. The VM also checks ordinary untrusted user access. It tests file
+access denial, private-address and VPN-interface denial for the unprivileged process and an actual
+daemon fixed-output build, and `unshare -Urn` with its loopback mirror. It uses only synthetic peers
+and files and does not activate any host configuration. The VM replaces the service's collection
+command with a probe. It does not qualify the real launch wrapper, feed access or scanner execution
+under the service; those require the host checks below.
 
 ```sh
 nix build --no-link --print-build-logs .#checks.x86_64-linux.security-collector-isolation
@@ -386,6 +395,10 @@ commit and clean status. Updating this pin requires checking the source revision
 hash, running the offline and smoke tests, and requalifying collection. The operational journal also
 records collector code, policy and configuration provenance. It is not an approval or trusted
 ledger.
+
+The revision in `verifier.nix` and the module's `verifierRevision` default must be updated together.
+The fixed-output hash also depends on the pinned Git fetch toolchain; reproduce the fetch when
+updating it. A mismatch stops collection.
 
 Runs and logs live under `/var/lib/nixos-security`, mode 0700. Every successful invocation creates a
 new observation; exits 0 and 3 retain their distinct coverage states. The collector never registers

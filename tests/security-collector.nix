@@ -1,6 +1,34 @@
 { pkgs }:
 let
   inherit (pkgs) lib;
+  admission =
+    settings:
+    (import (pkgs.path + "/nixos/lib/eval-config.nix") {
+      inherit (pkgs.stdenv.hostPlatform) system;
+      modules = [
+        ../modules/services/security-collection.nix
+        {
+          nixpkgs.pkgs = pkgs;
+          nix.settings = settings;
+          modules.services.securityCollection = {
+            enable = true;
+            allowedInterfaces = [
+              "lo"
+              "eth1"
+            ];
+            verifierPackage = pkgs.emptyDirectory;
+          };
+        }
+      ];
+    }).config;
+  explicitUsers = [
+    "fixture-user"
+    "nixos-security"
+  ];
+  explicitGroup = [
+    "fixture-user"
+    "@nixos-security"
+  ];
   peers = [
     [
       "169.254.169.254"
@@ -90,11 +118,18 @@ let
     }
   '';
 in
+assert (admission { }).nix.settings.allowed-users == [ "*" ];
+assert (admission { allowed-users = explicitUsers; }).nix.settings.allowed-users == explicitUsers;
+assert (admission { allowed-users = explicitGroup; }).nix.settings.allowed-users == explicitGroup;
+assert lib.any (
+  a: lib.hasPrefix "Security collection requires an allowed collector user" a.message && !a.assertion
+) (admission { allowed-users = [ "fixture-user" ]; }).assertions;
 pkgs.testers.runNixOSTest {
   name = "security-collector-isolation";
   nodes.machine = {
     imports = [ ../modules/services/security-collection.nix ];
     virtualisation.memorySize = 2048;
+    users.users.fixture-user.isNormalUser = true;
     nix.settings = {
       experimental-features = [
         "nix-command"
@@ -119,8 +154,10 @@ pkgs.testers.runNixOSTest {
     system.stateVersion = "26.11";
   };
   testScript = ''
+    import json
     start_all()
     machine.wait_for_unit("multi-user.target")
+    assert json.loads(machine.succeed("${pkgs.util-linux}/bin/runuser -u fixture-user -- nix store info --json"))["trusted"] is False
     machine.succeed("mkdir -p /run/secrets; echo fixture > /root/fixture; echo fixture > /run/secrets/fixture; chmod 444 /root/fixture /run/secrets/fixture")
     machine.succeed("ip address add 10.254.254.1/32 dev lo")
     machine.succeed("ip address add 169.254.169.254/32 dev lo", "ip -6 address add fd00:ec2::254/128 dev lo")
