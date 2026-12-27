@@ -174,6 +174,16 @@ running main-branch checks are not canceled. Full builds use only the official b
 read-only contents and Actions permissions. Boot and hardware operation require separate tests.
 Commit message validation runs through the local `commit-msg` hook.
 
+The `main-reviewed-ci` ruleset requires a pull request and the six CI checks from GitHub Actions,
+with the branch up to date. It blocks force pushes and deletion, has no bypass actors and requires
+no additional approving reviewer. Main accepts merge commits only so build evidence from a merged PR
+can be reused. Fork PRs retain the documented build-plan scope; a skipped full-build job does not
+prove that their systems built.
+
+When renaming a required CI check, keep the old and new checks running during the transition and
+update the ruleset before removing the old name. Confirm that automated lock update PRs start the
+full required set as well.
+
 ### Automatic build selection
 
 The full-build job uses verification code from the PR's base commit. Main uses its own committed

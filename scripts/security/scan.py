@@ -184,12 +184,33 @@ def capture_derivers(folder):
                 candidates.setdefault(path, set()).add(drv)
     recovered = {}
     ambiguous = {}
+    root = read(folder / "inventory.json")["drv"]
+    graph = (
+        set(output("nix-store", "--query", "--requisites", root).splitlines())
+        if candidates
+        else set()
+    )
+    if candidates and root not in graph:
+        raise ValueError("Incomplete target derivation graph")
+    evidence = {}
     for path in sorted(candidates):
         valid = set(output("nix-store", "--query", "--valid-derivers", path).splitlines())
-        if len(valid) > 1:
-            ambiguous[path] = sorted(valid)
-        elif len(valid) == 1 and valid <= candidates[path]:
-            recovered[path] = next(iter(valid))
+        selected = valid.intersection(graph)
+        row = {
+            "valid": sorted(valid),
+            "inGraph": sorted(selected),
+            "inSbom": sorted(candidates[path]),
+            "declaredOutputs": {},
+        }
+        evidence[path] = row
+        if len(selected) > 1:
+            ambiguous[path] = sorted(selected)
+        elif len(selected) == 1 and selected <= candidates[path]:
+            drv = next(iter(selected))
+            outputs = output("nix-store", "--query", "--outputs", drv).splitlines()
+            row["declaredOutputs"][drv] = sorted(set(outputs))
+            if path in outputs:
+                recovered[path] = drv
     write(
         folder / "derivers.json",
         {
@@ -197,6 +218,11 @@ def capture_derivers(folder):
             "missingDrv": absent,
             "recovered": recovered,
             "ambiguous": ambiguous,
+            "derivationGraph": {
+                "root": root,
+                "derivations": sorted(p for p in graph if p.endswith(".drv")),
+            },
+            "recoveryEvidence": evidence,
         },
     )
 
