@@ -2,8 +2,9 @@
 
 Run this optional check on a trusted x86_64 Linux builder. It builds the runtime closures of
 committed NixOS configurations without activating them. Keep reports private. They contain
-inventories, store paths, diagnostics and advisory IDs. CI runs only the synthetic tests. Live
-scans, notifications and deployment remain manual.
+inventories, store paths, diagnostics and advisory IDs. CI runs only the synthetic tests. Live scans
+remain manual unless the optional collection module is explicitly enabled. Notifications and
+deployment remain manual.
 
 ## Compare reviewed revisions
 
@@ -14,8 +15,9 @@ per database snapshot.
 Run the verifier from a separately reviewed checkout. Pass the repository containing the target
 revisions via `--repo`. It defaults to the verifier checkout. Resolve and review local commits
 before running. Nix evaluates and builds their code. Use a trusted builder without secrets or
-publishing credentials. The worker network namespace covers scanning only. It provides no filesystem
-isolation.
+publishing credentials, or qualify the dedicated service described below. A manual administrator
+scan is functional evidence and does not qualify service isolation. The worker network namespace
+covers scanning only. It provides no filesystem isolation.
 
 ```sh
 python3 -B scripts/security/scan.py --base origin/main
@@ -304,3 +306,104 @@ Boot state, live processes, guest and container contents, Windows and user profi
 scope. Coverage is incomplete. KEV matching uses exact CVE IDs. Embedded dependencies, aliases and
 vendor notices may need separate investigation. No per-package advisory requests are made. Stop
 invoking the scanner and remove private runs and snapshots when retention allows.
+
+## Scheduled private collection
+
+The common `modules.services.securityCollection` module is disabled on every checked-in host. Its
+timer is separately disabled by default. Importing the module does not change system outputs. Review
+the module and qualify isolation before enabling its service; enable scheduling only after manual
+collection, resource measurements and restart tests succeed.
+
+**Enabling the service also restricts the shared Nix daemon and its builders.** Both the collector
+and `nix-daemon.service` deny private, link-local and unique-local IP ranges and allow only
+explicitly listed uplinks plus loopback. Their private mount namespaces use public DNS resolvers.
+This can break private fixed-output fetches in other Nix builds. Host VPN services and host DNS are
+unchanged. Do not remove the daemon restrictions to make collection pass. Use a separately qualified
+builder if this shared policy is unsuitable.
+
+The dedicated `nixos-security` user is an allowed Nix user and has no supplementary groups. It must
+never appear in `trusted-users`, directly, through its group or through a wildcard. The daemon must
+use sandboxing without extra host paths or an upload hook. Memory and scheduling restrictions on the
+collector do not bound daemon builders. Client calls request one build job and two cores; measure
+actual host CPU, memory, disk and elapsed time before scheduling.
+
+A fixed privileged preflight reads the effective cgroup filters for the collector and daemon. It
+fails before collection when required filters, policies or user restrictions are absent. Its Python
+interpreter runs in isolated mode and its subprocesses discard user configuration. The preflight has
+root privileges to inspect eBPF; it does not fetch feeds or write collector state. Filter presence
+is necessary, and packet-level tests are still required. Loopback remains allowed for the offline
+NVD mirror; this service is not a complete isolation boundary for arbitrary hostile code.
+
+Run the synthetic VM qualification locally. Ordinary CI evaluates this check but does not boot the
+VM. It tests file access denial, private-address and VPN-interface denial for the unprivileged
+process and an actual daemon fixed-output build, and `unshare -Urn` with its loopback mirror. It
+uses only synthetic peers and files and does not activate any host configuration.
+
+```sh
+nix build --no-link --print-build-logs .#checks.x86_64-linux.security-collector-isolation
+```
+
+After reviewing those results, choose the actual public uplink interface from the host inventory.
+The following is an example, not a checked-in host setting. Adding it requires a host change and
+restarts the shared daemon with the new restrictions.
+
+```nix
+modules.services.securityCollection = {
+  enable = true;
+  allowedInterfaces = [ "lo" "eth0" ];
+  timer.enable = false;
+};
+```
+
+Verify denial of real host secret paths, agents, IMDS and VPN routes, public fetching and a complete
+three-host scan under the service. Confirm that ordinary VPN traffic outside these units still
+works. VM success does not qualify a particular host's kernel, network or daemon configuration.
+Revert the module setting if qualification fails; preserve completed and incomplete evidence. No
+host application, reboot or timer activation is performed by the scanner.
+
+```sh
+sudo systemctl start nixos-security-scan.service
+sudo -u nixos-security nixos-security-status
+```
+
+The status is private. It always labels the scope `repository` and the runtime generation
+`unobserved`, displays the last completed time and target commit, and marks it stale at 36 hours. A
+failed attempt does not erase the previous completion. Inspect `systemctl status` and the journal
+for preflight failures, which occur before the collector can record an attempt. The status command
+also reports the current unit result, with its own observation time, so a failed preflight remains
+visible even when the last collection is fresh. Registered reviewer history is separate from this
+collection journal and is never updated by the service.
+
+The collector checks that public GitHub metadata reports protected main and successful checks from
+the expected GitHub Actions App. This is not an authenticated audit of bypass actors; maintain the
+main Ruleset separately. It freezes the SHA before evaluation, requires fetch agreement and
+first-parent forward progress from the last completion, and refuses pending CI. It uses no GitHub,
+AWS or publishing credentials. Remote data are inputs, not approval instructions.
+
+`verifier.nix` pins a reviewed Git checkout in the immutable Nix store, independently of the target.
+The index is restored without filesystem stat data so the existing verifier can record its real
+commit and clean status. Updating this pin requires checking the source revision and fixed-output
+hash, running the offline and smoke tests, and requalifying collection. The operational journal also
+records collector code, policy and configuration provenance. It is not an approval or trusted
+ledger.
+
+Runs and logs live under `/var/lib/nixos-security`, mode 0700. Every successful invocation creates a
+new observation; exits 0 and 3 retain their distinct coverage states. The collector never registers
+runs, writes assessments, deferrals or resolutions, sends notifications or activates a system. Copy
+and verify selected evidence into reviewer-controlled storage before formal registration. The
+collector cannot access `/var/lib/nixos-security-review` or operator homes.
+
+Automatic retention removes only `data/` from older completed, unpinned runs. It retains the newest
+two unpinned DB generations, every `.retain-db` marked run, all incomplete runs and all evidence
+JSON. Do not place database pins under the collector's adversarial control when full replay is
+required; copy pinned snapshots into reviewer-controlled storage. After pruning, report regeneration
+remains possible, while a full rescan requires a retained DB snapshot. Cleanup warnings are kept in
+the journal. Low free space stops collection rather than deleting additional evidence or system
+rollback generations.
+
+When manually qualified, set `timer.enable = true`. The daily timer has persistence and up to thirty
+minutes of jitter. The collector also waits for at least fifteen minutes of host uptime, including
+missed-calendar catch-up, before any network fetch. Network-online ordering is followed by bounded
+request retries; it is not assumed to establish external connectivity. Verify timer stop/start,
+catch-up, overlap rejection, failure visibility, namespace operation and an actual reboot before
+considering deployment qualification complete. Disable the timer first to withdraw scheduling.

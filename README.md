@@ -34,6 +34,9 @@ reviewed commits. Use the
 findings and time-limited deferrals. Keep inventories, findings and decisions outside the
 repository.
 
+The [scheduled collection guide](scripts/security/README.md#scheduled-private-collection) describes
+an optional service and a separately enabled timer. All checked-in hosts leave both disabled.
+
 ## Development
 
 ### Setting Up Development Environment
