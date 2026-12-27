@@ -201,10 +201,11 @@ unlocked input changes instead of silently resolving new dependencies.
 
 ### Manual FlakeHub cache trial
 
-The trial covers the public upstream SOPS helper and its build dependencies. Normal CI checks the
-helper derivation without requesting an OIDC token. The manual workflow uses Determinate Nix. It
-checks out just the lock and the standalone Nix expression. Keep host builds, secret material and
-private reports out of both trial jobs.
+The trial covers the public upstream SOPS helper and its build dependencies. Normal CI compares the
+helper derivations and builds the SOPS manifest alongside lint. It uses the Cachix Nix installer
+without requesting an OIDC token. The manual workflow uses Determinate Nix and checks out just the
+lock and the standalone Nix expression. Keep host builds, secret material and private reports out of
+both trial jobs.
 
 Before dispatch, configure the `flakehub-cache-writer` and `flakehub-cache-reader` GitHub
 environments. Restrict deployments to main and require approval for writes. Confirm cache
@@ -213,15 +214,22 @@ names alone do not enforce read-only access at FlakeHub. Verify the effective ac
 identity before running the trial. Leave the trial disabled if the access boundary cannot be
 confirmed.
 
-Run `FlakeHub helper trial` manually on main in the original repository.
+Run `FlakeHub helper trial` manually on `main` in the original repository. Keep pull request jobs
+outside the trial environments.
 
-- For an approved upload, enable `populate`. The writer builds the helper with GitHub Actions cache
-  fallback disabled. After the writer job finishes, a fresh reader compares the expected output path
-  and NAR hash against a direct FlakeHub read and a restore with local builds disabled.
+- For an approved upload, enable `populate`. The writer builds the helper. A fresh reader compares
+  the expected output path and NAR hash against a direct FlakeHub read and a restore with local
+  builds disabled.
 - Repeat on the same commit with `populate` off (the default). Only the reader runs. It rejects a
   configured post-build hook or an already present output, and retries the direct read briefly. A
   missing cache entry fails the check. Compare the path, hash and timings across runs.
 
-A successful read verifies the remote bytes. It cannot establish which substituter served the
-restore or whether the entry was already cached before the upload. Stop dispatching to end the
-trial. Review cache retention and revoke trial access separately.
+The writer sets `use-gha-cache: disabled` to keep Nix store paths out of the GitHub Actions cache.
+The actions can still cache their own binaries there, including the Nix installer and
+`magic-nix-cache`.
+
+Check the writer's post-job log for each output. A `deduplicated` result does not tell you how many
+bytes were uploaded or who can read the output. A successful direct read verifies the remote bytes.
+Check the reader's `copying path` lines separately to identify the substituter used for each path.
+FlakeHub can also serve public dependencies. Use provider usage data to measure billed traffic. Stop
+dispatching to end the trial. Review cache retention and revoke trial access separately.
