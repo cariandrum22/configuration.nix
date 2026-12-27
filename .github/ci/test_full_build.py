@@ -1,10 +1,10 @@
-import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import full_build as trial
 
@@ -29,6 +29,15 @@ class SelectionTests(unittest.TestCase):
             with patch.object(trial, "read", return_value=json.dumps(data)):
                 with self.assertRaises(trial.TrialError):
                     trial.evaluate("a" * 40)
+
+    def test_evaluation_failures_identify_only_the_stage(self):
+        for baseline, stage in ((False, "Current commit"), (True, "Baseline")):
+            error = subprocess.CalledProcessError(1, "private command", stderr="private diagnostic")
+            with patch.object(trial, "read", side_effect=error):
+                with self.assertRaises(trial.TrialError) as result:
+                    trial.evaluate("a" * 40, baseline=baseline)
+                expected = f"{stage} Nix evaluation failed. Reproduce privately."
+                self.assertEqual(str(result.exception), expected)
 
 
 class BaselineTests(unittest.TestCase):
@@ -112,10 +121,55 @@ class OutputTests(unittest.TestCase):
         with self.assertRaises(trial.TrialError):
             trial.verify_results(selected, [a, b])
 
-    def test_only_counts_leave_log_parser(self):
-        lines = io.BytesIO(
-            b"building '/nix/store/example.drv'...\n"
-            b"copying path '/nix/store/example' from 'example'...\n"
-            b"private diagnostic: No space left on device\n"
+
+class ProgressTests(unittest.TestCase):
+    def test_partial_and_unterminated_lines_preserve_writer_position(self):
+        log = trial.NixLog()
+        with tempfile.TemporaryFile(buffering=0) as errors:
+            errors.write(b"building '/nix/store/example.drv'...\ncopying pa")
+            offset = errors.tell()
+            log.update(errors)
+            log.update(errors)
+            self.assertEqual(errors.tell(), offset)
+            self.assertEqual((log.built, log.fetched), (1, 0))
+            errors.write(b"th '/nix/store/example' from 'example'...\nNo space left")
+            log.update(errors)
+            errors.write(b" on device")
+            log.update(errors, final=True)
+            self.assertEqual((log.built, log.fetched, log.disk_full), (1, 1, True))
+
+    def test_periodic_output_is_flushed_before_interruption(self):
+        proc = Mock()
+        free = {"/nix/store": 100, "/tmp": 40}
+        with tempfile.TemporaryFile() as errors, patch("builtins.print") as output:
+            def wait(timeout):
+                self.assertEqual(timeout, 2)
+                if proc.wait.call_count == 3:
+                    raise KeyboardInterrupt
+                os.write(errors.fileno(), b"private diagnostic\nbuilding '/nix/store/private'\n")
+                raise subprocess.TimeoutExpired("nix", timeout)
+
+            proc.wait.side_effect = wait
+            with patch.object(trial.time, "monotonic", side_effect=[10, 69, 70]), \
+                    patch.object(trial, "free_mib", side_effect=[100, 40, 50, 20, 80, 30]), \
+                    self.assertRaises(KeyboardInterrupt):
+                trial.monitor(proc, errors, 10, free)
+        self.assertEqual(output.call_count, 2)
+        first, last = output.call_args_list
+        self.assertIn("0s |", first.args[0])
+        self.assertTrue(first.kwargs["flush"])
+        self.assertEqual(
+            last.args[0],
+            "Build progress 60s | free/min MiB /nix/store=80/50 /tmp=30/20 | building=2 copying=0",
         )
-        self.assertEqual(trial.log_counts(lines), (1, 1, True))
+        self.assertTrue(last.kwargs["flush"])
+
+    def test_final_counts_include_bytes_after_last_report(self):
+        with tempfile.TemporaryFile() as errors, patch("builtins.print") as output:
+            proc = Mock()
+            proc.wait.side_effect = lambda timeout: os.write(
+                errors.fileno(), b"copying path '/nix/store/private'"
+            )
+            log = trial.monitor(proc, errors, trial.time.monotonic(), {})
+        self.assertEqual(output.call_count, 1)
+        self.assertEqual((log.built, log.fetched), (0, 1))

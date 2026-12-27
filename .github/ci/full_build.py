@@ -71,11 +71,15 @@ def verified_base(run_id, repo, head):
     return base
 
 
-def evaluate(rev):
+def evaluate(rev, *, baseline=False):
     ref = f"git+{Path.cwd().as_uri()}?rev={rev}#nixosConfigurations"
     expr = "builtins.mapAttrs (_: n: let t = n.config.system.build.toplevel; in [ t.drvPath t.outPath ])"
-    systems = json.loads(read("nix", "eval", *NIX, "--no-update-lock-file", "--json",
-                              ref, "--apply", expr))
+    try:
+        systems = json.loads(read("nix", "eval", *NIX, "--no-update-lock-file", "--json",
+                                  ref, "--apply", expr))
+    except (subprocess.CalledProcessError, ValueError):
+        stage = "Baseline" if baseline else "Current commit"
+        raise TrialError(f"{stage} Nix evaluation failed. Reproduce privately.") from None
     require(set(systems) == set(HOSTS), "Review the host list before running the trial")
     for drv, out in systems.values():
         require(drv.startswith("/nix/store/") and drv.endswith(".drv")
@@ -101,7 +105,7 @@ def plan(path):
     os.environ.pop("GH_TOKEN", None)
     check_cache()
     summary(read("nix", "--version"))
-    selected = select(evaluate(head), evaluate(base) if base else {})
+    selected = select(evaluate(head), evaluate(base, baseline=True) if base else {})
     with path.open("x", encoding="utf-8") as f:
         json.dump(selected, f)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
@@ -116,16 +120,56 @@ def free_mib(directory):
     return info.f_bavail * info.f_frsize // (1024 * 1024)
 
 
-def log_counts(stream):
-    # Count progress messages only. These counts do not measure billed bytes.
-    stream.seek(0)
-    built = fetched = 0
-    disk_full = False
-    for line in stream:
-        built += line.startswith(b"building '/nix/store/")
-        fetched += line.startswith(b"copying path '/nix/store/")
-        disk_full |= b"No space left on device" in line
-    return built, fetched, disk_full
+class NixLog:
+    """Read new stderr bytes without moving the child process's file offset."""
+
+    def __init__(self):
+        self.offset = self.built = self.fetched = 0
+        self.disk_full = False
+        self.partial = b""
+
+    def count(self, line):
+        self.built += line.startswith(b"building '/nix/store/")
+        self.fetched += line.startswith(b"copying path '/nix/store/")
+        self.disk_full |= b"No space left on device" in line
+
+    def update(self, stream, *, final=False):
+        fd = stream.fileno()
+        end = os.fstat(fd).st_size
+        while self.offset < end:
+            chunk = os.pread(fd, min(65536, end - self.offset), self.offset)
+            if not chunk:
+                break
+            self.offset += len(chunk)
+            lines = (self.partial + chunk).split(b"\n")
+            self.partial = lines.pop()
+            for line in lines:
+                self.count(line)
+        if final:
+            self.count(self.partial)
+            self.partial = b""
+
+
+def monitor(proc, errors, start, lowest):
+    log = NixLog()
+    next_report = start
+    while True:
+        now = time.monotonic()
+        current = {p: free_mib(p) for p in lowest}
+        for p in lowest:
+            lowest[p] = min(lowest[p], current[p])
+        if now >= next_report:
+            log.update(errors)
+            space = " ".join(f"{p}={current[p]}/{lowest[p]}" for p in lowest)
+            print(f"Build progress {now - start:.0f}s | free/min MiB {space} | "
+                  f"building={log.built} copying={log.fetched}", flush=True)
+            next_report = now + 60
+        try:
+            proc.wait(timeout=2)
+            log.update(errors, final=True)
+            return log
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def verify_results(selected, results):
@@ -151,18 +195,13 @@ def build(path):
         # Paths, build logs and JSON stay on the runner, including on failure.
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
             with subprocess.Popen(cmd, stdout=output, stderr=errors) as proc:
-                while True:
-                    try:
-                        proc.wait(timeout=2)
-                        break
-                    except subprocess.TimeoutExpired:
-                        for p in initial:
-                            lowest[p] = min(lowest[p], free_mib(p))
-            built, fetched, disk_full = log_counts(errors)
-            summary(f"Nix log events (building / copying) — {built} / {fetched}")
+                log = monitor(proc, errors, start, lowest)
+            summary(f"Nix log events (building / copying) — {log.built} / {log.fetched}")
             if proc.returncode:
-                if disk_full:
+                if log.disk_full:
                     raise TrialError("Build ran out of disk space")
+                if proc.returncode < 0:
+                    raise TrialError(f"Nix build stopped by signal {-proc.returncode}")
                 raise TrialError("Nix build failed. Reproduce privately at the run commit.")
             output.seek(0)
             verify_results(selected, json.load(output))

@@ -192,9 +192,11 @@ workflow.
 
 When less than 50 GiB is free on the store filesystem, the runner removes unused Android, .NET and
 GHC SDK directories on that filesystem until it reaches the target or exhausts the list. This target
-is an experiment. The summary records free space before and after cleanup, samples free space every
-two seconds during the build and counts Nix build and copy messages. Short peaks can be missed. The
-counts cannot establish billed traffic.
+is an experiment. The summary records free space before and after cleanup. The build samples free
+space every two seconds. At startup and roughly every minute it flushes elapsed time, current and
+minimum free space, and cumulative Nix build and copy message counts to the job log. If the runner
+stops before the summary is written, use the last visible sample. Short peaks can be missed and
+message counts cannot establish billed traffic.
 
 For a failure, check out the run's exact commit in a private workspace. Run the following command
 with the selected hosts to inspect Nix diagnostics locally. The workflow keeps raw build logs and
