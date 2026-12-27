@@ -1,0 +1,79 @@
+name: NixOS full build trial
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_run:
+        description: Optional successful all-host trial run ID. Leave empty to build every host.
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: nixos-full-build-trial
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && !github.event.repository.fork &&
+          github.repository == 'cariandrum22/configuration.nix' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout main and its ancestors
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test build selection and reporting
+        run: python3 -B -m unittest discover -s .github/ci
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@8aa03977d8d733052d78f4e008a241fd1dbf36b3
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+            allow-import-from-derivation = false
+            substituters = https://cache.nixos.org
+
+      - name: Select hosts against a verified baseline
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_RUN: ${{ inputs.baseline_run }}
+        run: python3 -B .github/ci/full_build.py plan
+
+      - name: Reclaim unused SDK space on the disposable runner
+        if: steps.plan.outputs.count != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          before=$(df -B1 --output=avail /nix/store | tail -1)
+          for sdk in /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc; do
+            available=$(df -B1 --output=avail /nix/store | tail -1)
+            if (( available >= 50 * 1024 * 1024 * 1024 )); then break; fi
+            if [[ -d "$sdk" && ! -L "$sdk" ]] &&
+              [[ "$(stat -c %d "$sdk")" = "$(stat -c %d /nix/store)" ]]; then
+              sudo rm -rf --one-file-system -- "$sdk"
+            fi
+          done
+          after=$(df -B1 --output=avail /nix/store | tail -1)
+          printf 'Store free space before / after SDK cleanup (MiB) — %d / %d\n\n' \
+            "$((before / 1048576))" "$((after / 1048576))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build selected systems
+        if: steps.plan.outputs.count != '0'
+        run: python3 -B .github/ci/full_build.py build
+
+      - name: Confirm complete baseline
+        if: inputs.baseline_run == ''
+        run: test "${{ steps.plan.outputs.count }}" = 3

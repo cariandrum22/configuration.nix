@@ -171,6 +171,44 @@ running main-branch checks are not canceled. The CI uses Nix binary caches for d
 not a full NixOS build or boot test. Commit message validation runs through the local `commit-msg`
 hook.
 
+### Manual NixOS full build trial
+
+Run **NixOS full build trial** on `main` in the original repository. This optional workflow uses one
+disposable Ubuntu runner. Normal PR and push jobs still produce build plans.
+
+- Leave `baseline_run` empty for the first run. This evaluates and builds all three systems.
+- For a later comparison, enter the numeric run ID of a successful all-host trial. The workflow
+  checks the repository, event, branch, successful build steps, ancestry and verifier files. A
+  failed, skipped or differential run cannot serve as the baseline. If validation fails, leave the
+  input empty to establish a new baseline.
+- Compare the job summaries. The trial selects a host when its top-level derivation or output path
+  differs from the baseline. If nothing changed, it skips disk cleanup and the build. This reuses a
+  past build result without checking current cache availability. Use an empty input to retest.
+
+The trial builds all selected outputs together with `cache.nixos.org` as the only substituter. It
+checks the returned derivations, paths and output directories. It has no FlakeHub login, OIDC
+permission, cache writer, activation or boot step. Keep private scans and inventories outside this
+workflow.
+
+When less than 50 GiB is free on the store filesystem, the runner removes unused Android, .NET and
+GHC SDK directories on that filesystem until it reaches the target or exhausts the list. This target
+is an experiment. The summary records free space before and after cleanup, samples free space every
+two seconds during the build and counts Nix build and copy messages. Short peaks can be missed. The
+counts cannot establish billed traffic.
+
+For a failure, check out the run's exact commit in a private workspace. Run the following command
+with the selected hosts to inspect Nix diagnostics locally. The workflow keeps raw build logs and
+output paths off the job summary and does not upload artifacts.
+
+```shell
+nix build --no-link --no-update-lock-file --keep-going --max-jobs 2 --cores 2 \
+  --option accept-flake-config false --option allow-import-from-derivation false \
+  --option substituters https://cache.nixos.org --option post-build-hook "" \
+  .#nixosConfigurations.eto.config.system.build.toplevel \
+  .#nixosConfigurations.chetter.config.system.build.toplevel \
+  .#nixosConfigurations.virgil.config.system.build.toplevel
+```
+
 ### Manual FlakeHub reader login check
 
 After the workflow is on the default branch, confirm that the `flakehub-cache-reader` environment
