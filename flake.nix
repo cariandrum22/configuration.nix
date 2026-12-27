@@ -102,6 +102,12 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
+          ci-build-tests = pkgs.runCommand "ci-build-tests" { nativeBuildInputs = [ pkgs.gitMinimal ]; } ''
+            cd ${./.github/ci}
+            ${pkgs.python3}/bin/python3 -B -m unittest discover -s .
+            touch "$out"
+          '';
+
           security-offline-tests =
             pkgs.runCommand "security-offline-tests" { nativeBuildInputs = [ pkgs.gitMinimal ]; }
               ''

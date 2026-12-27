@@ -118,7 +118,8 @@ Evaluate every supported system and build the native x86_64 checks used by CI.
 ```shell
 nix flake check --all-systems --no-build --no-update-lock-file
 nix build --no-link --no-update-lock-file --print-build-logs \
-  .#checks.x86_64-linux.security-offline-tests
+  .#checks.x86_64-linux.security-offline-tests \
+  .#checks.x86_64-linux.ci-build-tests
 nix build --keep-going --no-link --no-update-lock-file --print-build-logs \
   .#checks.x86_64-linux.pre-commit-check \
   .#checks.x86_64-linux.chetter-sops-manifest
@@ -160,21 +161,49 @@ This repository uses GitHub Actions for automated testing:
 
 - **Flake Check**: Pure evaluation of all hosts and both supported Linux architectures' flake
   outputs
-- **Lint and Secret Validation** runs the offline tests with synthetic inputs in a separate step.
-  After Nix installation, lint and SOPS manifest validation still run if the tests fail, unless the
-  job is cancelled. Any failed check fails the job.
-- **Build Plans**: Evaluates build plans for eto, chetter, and virgil without building the full
-  systems
+- **Lint and Secret Validation** runs the security and CI build tests in a separate step. After Nix
+  installation, lint and SOPS manifest validation still run if the tests fail, unless the job is
+  cancelled. Any failed check fails the job.
+- **Build Plans** evaluate all three hosts, including pull requests from forks.
+- **Build NixOS systems** evaluates all three systems and realizes the selected hosts together on
+  one disposable runner. This runs on main and same-repository pull requests. Fork pull requests
+  keep build plans only.
 
 All checks run on pull requests and pushes to the main branch. New PR pushes cancel superseded runs;
-running main-branch checks are not canceled. The CI uses Nix binary caches for dependencies, but is
-not a full NixOS build or boot test. Commit message validation runs through the local `commit-msg`
-hook.
+running main-branch checks are not canceled. Full builds use only the official binary cache, with
+read-only contents and Actions permissions. Boot and hardware operation require separate tests.
+Commit message validation runs through the local `commit-msg` hook.
+
+### Automatic build selection
+
+The full-build job uses verification code from the PR's base commit. Main uses its own committed
+verifier. The candidate is the checked-out commit, including GitHub's merge commit for a PR. Changes
+to verification files require a full build. On first adoption, if the PR base has only the manual
+verifier, it builds all hosts and supplies no automatic reuse records.
+
+The planner examines the latest 20 successful CI runs. For each host it requires a successful actual
+build, matching derivation and output paths, matching verifier files, and related Git history. A
+prior PR build also needs its original merge commit with the expected base and head. This allows a
+merged PR's build to be reused by main. Merely comparing with main's configuration without
+successful build evidence cannot authorize a skip.
+
+Skipped hosts never produce new build evidence. Each reuse points directly to the run that built
+that host, so a one-host change can reuse the other hosts independently. No chain of skipped runs is
+followed. Missing or expired logs, inaccessible commits, missing permissions and an empty history
+cause the affected hosts to be built again. The bounded history may eventually cause a refresh build
+even when the configuration is unchanged.
+
+The job records commit IDs, selected host names, source run IDs and aggregate measurements.
+Derivations, inventories and raw Nix diagnostics stay on the disposable runner. History access
+finishes and the API token is removed before Nix evaluation. No artifact or binary cache is
+uploaded. A skipped host reuses a past successful build and does not test current cache
+availability. Evaluation, flake input downloads and runner setup still take time.
 
 ### Manual NixOS full build trial
 
 Run **NixOS full build trial** on `main` in the original repository. This optional workflow uses one
-disposable Ubuntu runner. Normal PR and push jobs still produce build plans.
+disposable Ubuntu runner. This workflow remains available for explicit all-host measurements and
+manual baseline comparisons independently of automatic CI selection.
 
 - Leave `baseline_run` empty for the first run. This evaluates and builds all three systems.
 - For a later comparison, enter the numeric run ID of a successful all-host trial. The workflow
