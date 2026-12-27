@@ -66,9 +66,12 @@ exit status. No result grants approval. Use `report.md` and `summary.json` for c
 - `paths.json`, `inventory.json`, `derivers.json` and `coverage.json` cover output membership, NAR
   hashes, missing derivations and verified alternatives. All outputs of watched packages are
   considered. An attribute alone cannot establish that a package was selected or deployed. For a
-  missing derivation, recovery requires one valid store derivation that also appears in the SBOM for
-  that output. Multiple valid derivations are recorded under `ambiguous` and stay unresolved
-  regardless of SBOM row order. A watched output with this gap requires review.
+  missing derivation, recovery requires exactly one valid store derivation in the target toplevel's
+  derivation graph. It must also appear in the SBOM for that output and declare that output itself.
+  Store candidates outside this graph cannot establish attribution. `derivers.json` preserves the
+  graph and the store, SBOM and output checks used for recovery. Multiple valid graph members are
+  recorded under `ambiguous` and stay unresolved regardless of SBOM row order. A watched output with
+  this gap requires review.
 - `sbom.cdx.json`, `sbom.csv`, `grype.json`, `vulnix.json`, return codes and stderr are raw inputs.
   For the derived `evidence.json` and `findings.sarif`, a copy of each Grype artifact receives its
   SBOM reference only after checking unique ID, name and version. Reconciliation verifies raw
@@ -82,6 +85,12 @@ exit status. No result grants approval. Use `report.md` and `summary.json` for c
   reflect removal, renaming or a change of detection criteria.
 
 ## Reproducibility
+
+After updating the verifier, collect a new run. Keep the initial run, its status digest and ledger
+entries unchanged. A later scan of the same target commit is a separate observation. Compare
+component finding IDs on the same outputs and patches before reusing existing assessments. A newly
+attributed component can acquire an ID where none existed previously; attribution alone does not
+prove a new vulnerability or resolve a previous occurrence. The scanner does not edit the ledger.
 
 The scanner captures the Grype DB, six annual NVD feeds, CPE dictionary and CISA KEV. Workers use
 isolated copies of a prepared cache with external networking disabled. The NVD loader uses loopback.

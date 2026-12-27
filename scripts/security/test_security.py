@@ -250,7 +250,7 @@ class Results(unittest.TestCase):
         self.vulnix = []
         self.watch = {"selected": {}, "beforeOverrides": {}}
         for name, data in {
-            "inventory.json": {"output": "/root"},
+            "inventory.json": {"output": "/root", "drv": "/root.drv"},
             "paths.json": {"/root": {"narHash": "root"}, "/out": {"narHash": "output"}},
             "derivers.json": {"missingDrv": [], "unknownDeriver": [], "recovered": {}},
             "findings.sarif": {
@@ -390,30 +390,98 @@ class Results(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.observe()
 
-    def test_recovery_requires_a_unique_valid_derivation_in_the_sbom(self):
+    def capture(self, valid, graph=None, outputs="/out"):
+        if graph is None:
+            graph = "/root.drv\n" + REF
+
+        def query(*args):
+            if args == ("nix-store", "--query", "--requisites", "/root.drv"):
+                return graph
+            if args == ("nix-store", "--query", "--valid-derivers", "/out"):
+                return valid
+            if args == ("nix-store", "--query", "--outputs", REF):
+                return outputs
+            raise AssertionError("Unexpected store query")
+
+        with (
+            patch.object(Path, "is_file", return_value=True),
+            patch.object(scan, "output", side_effect=query),
+        ):
+            scan.capture_derivers(self.folder)
+        return read(self.folder / "derivers.json")
+
+    def test_recovery_requires_a_unique_valid_derivation_in_the_graph_and_sbom(self):
         for valid, recovered in [
             (REF, {"/out": REF}),
             (REF + "\n" + REF, {"/out": REF}),
             ("", {}),
             ("/other.drv", {}),
-            (REF + "\n/other.drv", {}),
+            (REF + "\n/other.drv", {"/out": REF}),
         ]:
-            with self.subTest(valid=valid), patch.object(Path, "is_file", return_value=True):
-                with patch.object(scan, "output", return_value=valid):
-                    scan.capture_derivers(self.folder)
-                self.assertEqual(read(self.folder / "derivers.json")["recovered"], recovered)
+            with self.subTest(valid=valid):
+                self.assertEqual(self.capture(valid)["recovered"], recovered)
+
+    def test_unique_target_deriver_persists_the_recovery_evidence(self):
+        saved = self.capture(REF + "\n/other.drv")
+        self.assertEqual(saved["derivationGraph"]["root"], "/root.drv")
+        self.assertEqual(saved["derivationGraph"]["derivations"], [REF, "/root.drv"])
+        self.assertEqual(
+            saved["recoveryEvidence"]["/out"],
+            {
+                "valid": [REF, "/other.drv"],
+                "inGraph": [REF],
+                "inSbom": [REF],
+                "declaredOutputs": {REF: ["/out"]},
+            },
+        )
+
+    def test_recovery_does_not_use_the_sbom_to_choose_between_graph_members(self):
+        saved = self.capture(REF + "\n/other.drv", graph="/root.drv\n" + REF + "\n/other.drv")
+        self.assertEqual(saved["recovered"], {})
+        self.assertEqual(saved["ambiguous"], {"/out": [REF, "/other.drv"]})
+
+    def test_recovery_rejects_absent_graph_sbom_or_output_evidence(self):
+        for valid, graph, outputs in [
+            (REF, "/root.drv\n/other.drv", "/out"),
+            ("/other.drv", "/root.drv\n/other.drv", "/out"),
+            (REF, "/root.drv\n" + REF, "/unrelated-output"),
+        ]:
+            with self.subTest(valid=valid, graph=graph, outputs=outputs):
+                self.assertEqual(self.capture(valid, graph, outputs)["recovered"], {})
+
+    def test_incomplete_target_derivation_graph_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Incomplete target derivation graph"):
+            self.capture(REF, graph=REF)
+
+    def test_existing_bound_identity_survives_graph_based_recovery(self):
+        paths = read(self.folder / "paths.json")
+        paths["/out"]["deriver"] = REF
+        write(self.folder / "paths.json", paths)
+        self.observe()
+
+        def finding():
+            (row,) = triage.components(
+                read(self.folder / "candidates.json"),
+                read(self.folder / "evidence.json"),
+                read(self.folder / "paths.json"),
+                read(self.folder / "coverage.json"),
+            )
+            return row["findingId"]
+
+        previous = finding()
+        self.assertTrue(previous)
+        paths["/out"].pop("deriver")
+        write(self.folder / "paths.json", paths)
+        self.capture(REF + "\n/other.drv")
+        self.observe()
+        self.assertEqual(finding(), previous)
 
     def test_ambiguous_derivers_remain_unresolved_in_either_csv_order(self):
         self.watch["selected"]["demo"] = {**PACKAGE, "outputs": ["/out"], "advisories": []}
         other = dict(self.component, component_id="/other.drv", drv_path="/other.drv")
         for components in ([other, self.component], [self.component, other]):
             self.csv(components)
-            with (
-                patch.object(Path, "is_file", return_value=True),
-                patch.object(scan, "output", return_value="/other.drv\n" + REF) as query,
-            ):
-                scan.capture_derivers(self.folder)
-            query.assert_called_once_with("nix-store", "--query", "--valid-derivers", "/out")
+            self.capture("/other.drv\n" + REF, graph="/root.drv\n/other.drv\n" + REF)
             counts, _ = self.observe()
             self.assertEqual(counts["missingWatchEvidence"], ["demo"])
             coverage = read(self.folder / "coverage.json")
