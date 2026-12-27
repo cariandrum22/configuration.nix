@@ -296,6 +296,8 @@
           };
         }
         // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # Explicit local qualification. Ordinary CI evaluates but does not boot this VM.
+          security-collector-isolation = import ./tests/security-collector.nix { inherit pkgs; };
           # Build-time SOPS validation checks encrypted keys without decrypting secrets.
           chetter-sops-manifest = self.nixosConfigurations.chetter.config.system.build.sops-nix-manifest;
         }

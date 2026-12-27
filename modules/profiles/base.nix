@@ -33,6 +33,7 @@ in
   imports = [
     ../system/nix.nix
     ../services/ssh.nix
+    ../services/security-collection.nix
     ../profiles/japanese.nix
   ];
 
