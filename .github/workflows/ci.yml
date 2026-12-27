@@ -84,10 +84,11 @@ jobs:
             experimental-features = nix-command flakes
             trusted-users = root runner
 
-      - name: Run offline security tests
+      - name: Run offline tests
         run: |
-          nix build --no-link --no-update-lock-file --print-build-logs \
-            .#checks.x86_64-linux.security-offline-tests
+          nix build --keep-going --no-link --no-update-lock-file --print-build-logs \
+            .#checks.x86_64-linux.security-offline-tests \
+            .#checks.x86_64-linux.ci-build-tests
 
       - name: Build lint and SOPS checks
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -132,3 +133,94 @@ jobs:
         run: |
           nix build --dry-run --no-link --no-update-lock-file \
             .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel
+
+  full-build:
+    name: Build NixOS systems
+    if: >-
+      ${{ github.repository == 'cariandrum22/configuration.nix' &&
+          !github.event.repository.fork &&
+          (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') &&
+          (github.event_name != 'pull_request' ||
+            github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CI_VERIFIER_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+    steps:
+      - name: Configure runner defaults
+        run: |
+          git config --global init.defaultBranch main
+          sudo sed -i -E \
+            -e 's/^[#[:space:]]*SYS_UID_MAX[[:space:]]+.*/SYS_UID_MAX 39999/' \
+            -e 's/^[#[:space:]]*SYS_GID_MAX[[:space:]]+.*/SYS_GID_MAX 39999/' \
+            /etc/login.defs
+
+      - name: Checkout candidate and its ancestors
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout verifier from the PR base
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ env.CI_VERIFIER_SHA }}
+          path: .ci-verifier
+          persist-credentials: false
+          sparse-checkout: .github/ci
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@8aa03977d8d733052d78f4e008a241fd1dbf36b3
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = false
+            allow-import-from-derivation = false
+            substituters = https://cache.nixos.org
+
+      - name: Select hosts from verified build history
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f .ci-verifier/.github/ci/ci_full_build.py ]]; then
+            python3 -B .ci-verifier/.github/ci/ci_full_build.py plan
+          else
+            # First adoption uses the reviewed manual verifier and builds every host.
+            BASELINE_RUN="" python3 -B .ci-verifier/.github/ci/full_build.py plan
+          fi
+
+      - name: Reclaim unused SDK space on the disposable runner
+        if: steps.plan.outputs.count != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          before=$(df -B1 --output=avail /nix/store | tail -1)
+          for sdk in /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc; do
+            available=$(df -B1 --output=avail /nix/store | tail -1)
+            if (( available >= 50 * 1024 * 1024 * 1024 )); then break; fi
+            if [[ -d "$sdk" && ! -L "$sdk" ]] &&
+              [[ "$(stat -c %d "$sdk")" = "$(stat -c %d /nix/store)" ]]; then
+              sudo rm -rf --one-file-system -- "$sdk"
+            fi
+          done
+          after=$(df -B1 --output=avail /nix/store | tail -1)
+          printf 'Store free space before / after SDK cleanup (MiB) — %d / %d\n\n' \
+            "$((before / 1048576))" "$((after / 1048576))" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build selected systems
+        if: steps.plan.outputs.count != '0'
+        run: |
+          if [[ -f .ci-verifier/.github/ci/ci_full_build.py ]]; then
+            python3 -B .ci-verifier/.github/ci/ci_full_build.py build
+          else
+            python3 -B .ci-verifier/.github/ci/full_build.py build
+          fi
+
+      - name: Confirm complete baseline
+        if: steps.plan.outputs.count == '3'
+        run: test "${{ steps.plan.outputs.count }}" = 3
