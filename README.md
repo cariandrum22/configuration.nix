@@ -203,6 +203,12 @@ followed. Missing or expired logs, inaccessible commits, missing permissions and
 cause the affected hosts to be built again. The bounded history may eventually cause a refresh build
 even when the configuration is unchanged.
 
+Historical Nix evaluation is limited to three distinct target commits per plan, including failed
+attempts. Records for the same target share an evaluation, while each host still needs its own
+direct build evidence. After the limit, unmatched hosts are built; a known target can still supply
+evidence from another run. This limits evaluation attempts, not elapsed time. Flake input downloads
+can vary in duration.
+
 Job logs are fetched as data over HTTPS so terminal control characters cannot make the CLI reject an
 otherwise valid log. Only the initial GitHub API request carries authentication. Redirected log
 downloads carry no Authorization header, and signed download URLs stay out of diagnostics.
