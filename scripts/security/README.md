@@ -1,5 +1,8 @@
 # Private NixOS vulnerability review
 
+Use the [review generation workflow](REVIEW_WORKFLOW.md) to freeze a trial projection of pending
+baselines and explicitly import verified evidence into a new reviewer-controlled generation.
+
 Run this optional check on a trusted x86_64 Linux builder. It builds the runtime closures of
 committed NixOS configurations without activating them. Keep reports private. They contain
 inventories, store paths, diagnostics and advisory IDs. CI runs only the synthetic tests. Live scans

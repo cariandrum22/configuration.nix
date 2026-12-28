@@ -37,6 +37,9 @@ repository.
 The [scheduled collection guide](scripts/security/README.md#scheduled-private-collection) describes
 an optional service and a separately enabled timer. All checked-in hosts leave both disabled.
 
+The [private review workflow](scripts/security/REVIEW_WORKFLOW.md) prepares trial reports and
+explicitly registers new evidence generations without overwriting the input ledger.
+
 ## Development
 
 ### Setting Up Development Environment
