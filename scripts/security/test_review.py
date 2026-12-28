@@ -142,6 +142,7 @@ class Workflow(unittest.TestCase):
         shutil.rmtree(self.second)
         review.build(self.args("accept", "registered", plan_sha256=pin))
         archive = self.private / "registered"
+        shutil.rmtree(self.private / "preview")
         report = triage.report(self.read(archive / "ledger.json"), self.repo, END)
         self.assertEqual(report["counts"]["observed"], 1)
         # A subsequent preview reads the previous generation without changing it.
@@ -156,6 +157,20 @@ class Workflow(unittest.TestCase):
         for name in ("plan.json", "report.json"):
             self.assertEqual((self.private / "preview" / name).read_bytes(),
                               (self.private / "repeat" / name).read_bytes())
+
+    def test_report_time_cannot_precede_completion_and_staleness_has_an_exact_boundary(self):
+        previous = self.ledger.read_bytes()
+        with self.assertRaisesRegex(ValueError, r"runs\[2\] Invalid baseline order"):
+            review.build(self.args(at="2026-01-02T00:00:59Z"))
+        self.assertFalse((self.private / "preview").exists())
+        for name, at, expected in (
+            ("complete", "2026-01-02T00:01:00Z", "fresh"),
+            ("before-expiry", "2026-01-03T12:00:59Z", "fresh"),
+            ("expired", "2026-01-03T12:01:00Z", "stale"),
+        ):
+            review.build(self.args(out=name, at=at))
+            self.assertEqual(self.read(self.private / name / "report.json")["freshness"], expected)
+        self.assertEqual(self.ledger.read_bytes(), previous)
 
     def test_unbound_kev_and_coverage_gaps_remain_visible(self):
         folder = self.second / self.tip / "alpha"
