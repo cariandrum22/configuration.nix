@@ -25,6 +25,61 @@ permissions restrict the collector; they are not immutability against the owner 
 reviewed digests and backups separately. Checksum consistency establishes copied bytes, not the
 truth of a scanner result or who approved its code.
 
+For ledger, request, preview, evidence and output paths, use absolute real paths with no symlink in
+any component. If a home or parent directory is a link, explicitly choose its resolved real path and
+check its ownership and permissions again. The workflow does not follow these links.
+
+## Initial registration policy
+
+Daily collection and registration have different schedules. Keep all completed collection evidence
+under its existing retention policy, but register an ordinary repository baseline during the weekly
+manual review, using the most recent completed run for each host. Do not automatically register
+every daily run or every lock update. Add a baseline when needed for an urgent advisory or KEV
+investigation, a coverage change, a human assessment or deferral, or verification of a proposed
+resolution. Include any observations needed for the review in chronological order before accepting a
+later baseline.
+
+This is an initial sampled-history policy, not a claim of complete daily observation in the
+registered ledger. Unregistered runs remain evidence. Their absence from the ledger cannot prove
+non-impact, remediation or uninterrupted state between samples. Do not infer closure or reuse an old
+deferral merely because intermediate runs were not registered.
+
+Estimate capacity before starting and before each registration. Count all checksum-listed file bytes
+plus `status.json` and `checksums.json` for each run, excluding DB `data/` and unlisted logs. The
+file payload in one generation is the sum over its registered and pending runs. The same three-host
+run is copied in full into each host ledger's generation, so a per-host package subtotal
+underestimates storage. Control documents and transfer files need additional space.
+
+For an estimated run size `B`, the payload limit permits at most `min(128, floor(2 GiB / B))`
+same-sized runs. If each of three host ledgers keeps every generation from one through `N` runs,
+their cumulative payload is approximately `3 * B * N * (N + 1) / 2`, before previews, transfers and
+control documents. This estimate is not a duration guarantee: vulnerability feeds, closures and
+projections can grow independently. Measure new runs and review the forecast at least monthly and
+when scanner inputs change.
+
+Use these operator checkpoints for the initial rollout:
+
+- At 24 registered runs or 1 GiB of generation payload, review the remaining budget and a successor
+  storage design before continuing routine registration.
+- Stop registration before accepting a generation with 48 or more runs, 1.5 GiB or more payload, or
+  any ledger, plan or report of 3 MiB or more. Preserve the last accepted generation and the
+  unregistered observations. Weekly registration delays growth; it does not remove these limits.
+- These are manual operating limits. The tool still enforces its documented hard limits; it does not
+  automatically enforce the earlier checkpoints or notify an operator.
+
+Do not reset a ledger, remove its oldest runs, weaken limits or start an empty epoch to get past a
+checkpoint. A successor design requires its own review, preserving original evidence, open and
+not-detected occurrences, stable identities, first observations, assessments, original deadlines and
+review expiry. Shared write-restricted evidence objects or verified history checkpoints are future
+design options, not implemented migration procedures. Collection may continue independently while
+registration is paused, subject to its own disk and retention checks.
+
+After successful registration and explicit readback, disposable previews and received `.evidence`
+files can be removed if they are not inputs to another pending review. First retain any unique
+review notes and the approved digest and receipt under reviewer control, and verify that the new
+ledger refers only to its own frozen evidence. Keep registered generations and canonical ledgers. No
+cleanup or history truncation is automatic.
+
 ## Prepare a preview
 
 Fetch and verify the intended `origin/main` in the target checkout before starting. The workflow
@@ -129,7 +184,9 @@ The report always states `scope: repository`, `runtimeGeneration: unobserved` an
 `automaticDecisions: false`. `lastComplete` includes the latest source, completion time and coverage
 state. It becomes stale at 36 hours by default; `--stale-hours` sets the explicit limit for that
 preview. Freshness is relative to `asOf`, not the time a reader later opens the file. Run a new
-preview to evaluate a later time. Keep coverage gaps and unresolved attribution visible.
+preview to evaluate a later time. Keep coverage gaps and unresolved attribution visible. If `--at`
+precedes the completion of an included run, preparation is rejected before freshness is calculated;
+no fresh report is published for that history. The exact 36-hour boundary is stale.
 
 Record the full plan digest printed by the command only after inspecting the contents. Store that
 expectation under reviewer control. Do not pipe an automatically computed digest directly into
