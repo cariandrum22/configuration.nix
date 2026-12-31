@@ -15,6 +15,7 @@ import traceback
 from pathlib import Path
 
 import snapshot
+import provenance
 from report import summarize
 from snapshot import digest, now, read, write
 
@@ -73,8 +74,10 @@ def source(repo, sha):
     }
 
 
-def verifier():
+def verifier(manifest=None):
     # The verifier may live in a separate checkout from every scanned input.
+    if manifest is not None:
+        return provenance.identity(HERE.parents[1], manifest)
     files = sorted([*HERE.glob("*.py"), *HERE.glob("*.nix")])
     return {
         "sha": resolve(HERE, "HEAD"),
@@ -276,7 +279,7 @@ def collect(args, run, log, roots):
         )
     hosts = list(dict.fromkeys(args.host or HOSTS))
     sources = [source(repo, sha) for sha in commits]
-    recorded = verifier()
+    recorded = verifier(args.verifier_manifest)
     write(
         run / "inputs.json",
         {
@@ -330,7 +333,7 @@ def collect(args, run, log, roots):
         raise ValueError("Data expired while scanning")
     if any(resolve(repo, ref) != sha for ref, sha in revisions.items()):
         raise ValueError("Local ref moved while scanning")
-    if verifier() != recorded:
+    if verifier(args.verifier_manifest) != recorded:
         raise ValueError("Verifier changed during scan")
     if kev != snapshot.verify_kev(read(data / "kev.json")):
         raise ValueError("KEV changed during scan")
@@ -344,6 +347,8 @@ def main():
         "--candidate", action="append", default=[], help="reviewed descendant of base"
     )
     parser.add_argument("--host", action="append", choices=HOSTS)
+    parser.add_argument("--verifier-manifest", type=Path,
+                        help="identity manifest in an explicitly trusted immutable verifier package")
     parser.add_argument("--snapshot", type=Path, help="reuse a fresh private data directory")
     parser.add_argument(
         "--state-dir", type=Path, default=Path.home() / ".local/state/nixos-security"

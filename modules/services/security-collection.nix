@@ -11,6 +11,7 @@ let
   runner = pkgs.runCommand "nixos-security-collector" { } ''
     mkdir -p $out
     cp ${../../scripts/security/daily.py} $out/daily.py
+    cp ${../../scripts/security/provenance.py} $out/provenance.py
     cp ${../../scripts/security/collector_preflight.py} $out/collector_preflight.py
     cp ${../../scripts/security/collector-policy.json} $out/collector-policy.json
   '';

@@ -16,6 +16,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import provenance
+
 POLICY = json.loads(Path(__file__).with_name("collector-policy.json").read_bytes())
 CHECKS = set(POLICY["checks"])
 
@@ -131,7 +134,18 @@ def untrusted_daemon():
             "collector_requires_untrusted_daemon_access")
 
 
-def verify_run(run, sha, verifier):
+def verifier_arguments(root, revision):
+    manifest = root / provenance.MANIFEST
+    if manifest.exists() or manifest.is_symlink():
+        identity = provenance.identity(root, manifest)
+        require(identity["sha"] == revision, "unreviewed_verifier")
+        return ["--verifier-manifest", str(manifest)], identity
+    require(git(root, "rev-parse", "HEAD") == revision
+            and not git(root, "status", "--porcelain", "--untracked-files=all"), "unreviewed_verifier")
+    return [], None
+
+
+def verify_run(run, sha, verifier, expected_identity=None):
     status = read(run / "status.json")
     require(status["state"] in ("observed", "review_required"), "incomplete_scan")
     manifest = run / "checksums.json"
@@ -147,6 +161,8 @@ def verify_run(run, sha, verifier):
     require(inputs["sources"][0]["sha"] == sha and len(inputs["sources"]) == 1, "unexpected_source")
     require(inputs["verifier"]["sha"] == verifier and inputs["verifier"]["dirty"] is False,
             "unexpected_verifier")
+    if expected_identity is not None:
+        require(inputs["verifier"] == expected_identity, "unexpected_verifier")
     return status
 
 
@@ -238,8 +254,7 @@ def locked_collect(config, state):
         for location in (state, Path("/nix/store")):
             require(shutil.disk_usage(location).free >= config["minFreeGiB"] * 1024**3, "low_disk_space")
         verifier = Path(config["verifier"])
-        require(git(verifier, "rev-parse", "HEAD") == config["verifierRevision"]
-                and not git(verifier, "status", "--porcelain", "--untracked-files=all"), "unreviewed_verifier")
+        provenance_args, verifier_identity = verifier_arguments(verifier, config["verifierRevision"])
         sha = approved_main(config["repository"])
         attempt["source"] = sha
         repo = state / "target"
@@ -263,7 +278,7 @@ def locked_collect(config, state):
         with os.fdopen(fd, "w+") as log:
             result = subprocess.run(
                 [sys.executable, "-B", verifier / "scripts/security/scan.py", "--repo", repo,
-                  "--base", sha, "--state-dir", runs], stdout=log, stderr=log, check=False,
+                  "--base", sha, "--state-dir", runs, *provenance_args], stdout=log, stderr=log, check=False,
             )
             log.seek(0)
             paths = [line.removeprefix("Private report directory: ").strip()
@@ -271,7 +286,7 @@ def locked_collect(config, state):
         require(result.returncode in (0, 3) and len(paths) == 1, "scan_failed")
         run = Path(paths[0])
         require(run.parent == runs and not run.is_symlink(), "invalid_run_path")
-        status = verify_run(run, sha, config["verifierRevision"])
+        status = verify_run(run, sha, config["verifierRevision"], verifier_identity)
         require(result.returncode == (3 if status["state"] == "review_required" else 0), "scan_status_mismatch")
         complete = {"finished": status["finished"], "source": sha, "verifier": config["verifierRevision"],
                     "state": status["state"], "path": str(run),
