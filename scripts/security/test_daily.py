@@ -171,6 +171,8 @@ class CollectionTests(unittest.TestCase):
                     disk.return_value.free = 10**12
                     self.assertEqual(daily.collect(cfg), code)
                 journal = daily.read(work / "journal.json")
+                self.assertEqual(journal["lastAttempt"]["collector"]["provenanceCodeSha256"],
+                                  hashlib.sha256(Path(daily.provenance.__file__).read_bytes()).hexdigest())
                 self.assertEqual(journal["lastAttempt"]["state"], "failed" if code == 2 else state)
                 self.assertEqual("lastComplete" in journal, code in (0, 3))
                 self.assertEqual(ledger.read_text(), "reviewer fixture")
@@ -187,6 +189,70 @@ class CollectionTests(unittest.TestCase):
                 self.assertEqual(daily.collect(cfg), 2)
             fetch.assert_not_called()
             self.assertEqual(daily.read(root / "journal.json")["lastComplete"], previous)
+
+    def test_invalid_manifest_has_a_stable_private_diagnostic(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            verifier = root / "verifier"
+            verifier.mkdir()
+            (verifier / "verifier.json").write_text("fixture")
+            cfg = {"state": str(root), "bootDelaySeconds": 1, "minFreeGiB": 1,
+                    "verifier": str(verifier), "verifierRevision": VERIFIER}
+            with patch.object(daily, "untrusted_daemon"), \
+                    patch.object(daily.time, "clock_gettime", return_value=100), \
+                    patch.object(daily.shutil, "disk_usage") as disk, \
+                    patch.object(daily.provenance, "identity", side_effect=ValueError("private fixture detail")), \
+                    patch.object(daily, "approved_main") as fetch:
+                disk.return_value.free = 10**12
+                self.assertEqual(daily.collect(cfg), 2)
+            journal = daily.read(root / "journal.json")
+            self.assertEqual(journal["lastAttempt"]["reason"], "invalid_verifier_manifest")
+            self.assertNotIn("private fixture detail", (root / "journal.json").read_text())
+            fetch.assert_not_called()
+
+    def test_parser_recursion_records_failure_and_preserves_last_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            previous = {"finished": WHEN.isoformat(), "source": SHA}
+            save(root / "journal.json", {"lastComplete": previous})
+            verifier = root / "verifier"
+            verifier.mkdir()
+            (verifier / "verifier.json").write_text("fixture")
+            cfg = {"state": str(root), "bootDelaySeconds": 1, "minFreeGiB": 1,
+                    "verifier": str(verifier), "verifierRevision": VERIFIER}
+            with patch.object(daily, "untrusted_daemon"), \
+                    patch.object(daily.time, "clock_gettime", return_value=100), \
+                    patch.object(daily.shutil, "disk_usage") as disk, \
+                    patch.object(daily.provenance, "identity", side_effect=RecursionError("private parser detail")), \
+                    patch.object(daily, "approved_main") as fetch:
+                disk.return_value.free = 10**12
+                self.assertEqual(daily.collect(cfg), 2)
+            journal = daily.read(root / "journal.json")
+            self.assertEqual(journal["lastAttempt"]["state"], "failed")
+            self.assertEqual(journal["lastAttempt"]["reason"], "invalid_verifier_manifest")
+            self.assertEqual(journal["lastComplete"], previous)
+            self.assertNotIn("private parser detail", (root / "journal.json").read_text())
+            fetch.assert_not_called()
+
+    def test_journal_distinguishes_changed_collector_validator_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            helper = root / "validator.py"
+            cfg = {"state": str(root), "bootDelaySeconds": 1, "minFreeGiB": 1}
+            identities = []
+            for value in (b"first validator", b"second validator"):
+                helper.write_bytes(value)
+                with patch.object(daily, "untrusted_daemon"), \
+                        patch.object(daily.time, "clock_gettime", return_value=100), \
+                        patch.object(daily.provenance, "__file__", str(helper)), \
+                        patch.object(daily.shutil, "disk_usage") as disk:
+                    disk.return_value.free = 0
+                    self.assertEqual(daily.collect(cfg), 2)
+                identity = daily.read(root / "journal.json")["lastAttempt"]["collector"]
+                self.assertEqual(identity["provenanceCodeSha256"], hashlib.sha256(value).hexdigest())
+                identities.append(identity)
+            self.assertEqual(identities[0]["codeSha256"], identities[1]["codeSha256"])
+            self.assertNotEqual(identities[0]["provenanceCodeSha256"], identities[1]["provenanceCodeSha256"])
 
 
 class PreflightTests(unittest.TestCase):

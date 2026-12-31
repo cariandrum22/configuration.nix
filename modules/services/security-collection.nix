@@ -11,6 +11,7 @@ let
   runner = pkgs.runCommand "nixos-security-collector" { } ''
     mkdir -p $out
     cp ${../../scripts/security/daily.py} $out/daily.py
+    cp ${../../scripts/security/provenance.py} $out/provenance.py
     cp ${../../scripts/security/collector_preflight.py} $out/collector_preflight.py
     cp ${../../scripts/security/collector-policy.json} $out/collector-policy.json
   '';
@@ -80,12 +81,12 @@ in
     verifierPackage = lib.mkOption {
       type = lib.types.package;
       default = verifier;
-      description = "Immutable reviewed Git checkout, pinned independently of the target main.";
+      description = "Immutable reviewed source package, pinned independently of the target main.";
     };
     verifierRevision = lib.mkOption {
       type = lib.types.strMatching "[0-9a-f]{40}";
-      default = "75a72f54ade42d6b1252b5cbe0d624b40afdffb5";
-      description = "Expected commit of the immutable verifier checkout.";
+      default = cfg.verifierPackage.revision or verifier.revision;
+      description = "Expected source revision, defaulting to the selected verifier package's pin.";
     };
     calendar = lib.mkOption {
       type = lib.types.str;
