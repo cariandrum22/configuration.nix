@@ -312,10 +312,12 @@ invoking the scanner and remove private runs and snapshots when retention allows
 
 ## Scheduled private collection
 
-The common `modules.services.securityCollection` module is disabled on every checked-in host. Its
-timer is separately disabled by default. Importing the module does not change system outputs. Review
-the module and qualify isolation before enabling its service; enable scheduling only after manual
-collection, resource measurements and restart tests succeed.
+The common `modules.services.securityCollection` module defaults to disabled. The checked-in chetter
+configuration enables the service with `lo` and its public `ens5` uplink, with its timer explicitly
+disabled. Other hosts keep the module disabled. Applying this configuration is a separate operation;
+an enabled setting is not evidence of live qualification. Enable scheduling only after manual
+collection, resource measurements and restart tests succeed. Follow the
+[manual qualification checklist](COLLECTION_QUALIFICATION.md) before host application.
 
 **Enabling the service also restricts the shared Nix daemon and its builders.** Both the collector
 and `nix-daemon.service` deny private, link-local and unique-local IP ranges and allow only

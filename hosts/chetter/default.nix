@@ -21,6 +21,16 @@
     # CPU-specific optimization
     system.nix.maxJobs = 28;
 
+    services.securityCollection = {
+      enable = true;
+      allowedInterfaces = [
+        "lo"
+        "ens5"
+      ];
+      # Enable scheduling only after the manual host qualification.
+      timer.enable = false;
+    };
+
     profiles = {
       developer = {
         enable = true;
