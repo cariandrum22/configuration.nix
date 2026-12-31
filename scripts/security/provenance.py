@@ -29,8 +29,14 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def files(root):
+def files(root, *, has_manifest=False):
+    expected = {"scripts", MANIFEST} if has_manifest else {"scripts"}
+    require({p.name for p in root.iterdir()} == expected)
+    scripts = root / "scripts"
+    require(stat.S_ISDIR(scripts.lstat().st_mode))
+    require({p.name for p in scripts.iterdir()} == {"security"})
     folder = root / "scripts/security"
+    require(stat.S_ISDIR(folder.lstat().st_mode))
     entries = sorted(folder.iterdir())
     require(entries and all(stat.S_ISREG(p.lstat().st_mode) for p in entries))
     return {str(p.relative_to(root)): p for p in entries}
@@ -52,13 +58,16 @@ def identity(root, manifest, *, store=Path("/nix/store")):
     """Validate the caller-selected package, not an arbitrary claimed revision."""
     require(root.is_absolute() and root.parent == store and root.resolve(strict=True) == root)
     require(manifest == root / MANIFEST)
-    entries = files(root)
+    entries = files(root, has_manifest=True)
     for path in [root, root / "scripts", root / "scripts/security", manifest, *entries.values()]:
         info = path.lstat()
         require(not stat.S_ISLNK(info.st_mode) and not info.st_mode & 0o222)
     require(stat.S_ISREG(manifest.lstat().st_mode) and manifest.stat().st_size <= 256 * 1024)
     data = manifest.read_bytes()
-    value = json.loads(data, object_pairs_hook=unique)
+    try:
+        value = json.loads(data, object_pairs_hook=unique)
+    except RecursionError:
+        raise ValueError("Invalid immutable verifier provenance") from None
     require(isinstance(value, dict) and set(value) == {"schema", "revision", "sourceNarHash", "files"})
     require(type(value["schema"]) is int and value["schema"] == 1)
     require(isinstance(value["revision"], str) and REVISION.fullmatch(value["revision"]))

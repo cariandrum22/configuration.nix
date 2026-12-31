@@ -111,15 +111,17 @@
           security-offline-tests =
             let
               verifier = import ./scripts/security/verifier.nix { inherit pkgs; };
+              matches = import ./scripts/security/verifier-revision.nix;
             in
-            assert nixpkgs.lib.all (
-              host: host.config.modules.services.securityCollection.verifierRevision == verifier.revision
-            ) (builtins.attrValues self.nixosConfigurations);
+            assert import ./tests/security-verifier.nix { inherit pkgs; };
+            assert nixpkgs.lib.all (host: matches host.config.modules.services.securityCollection) (
+              builtins.attrValues self.nixosConfigurations
+            );
             pkgs.runCommand "security-offline-tests" { nativeBuildInputs = [ pkgs.gitMinimal ]; } ''
               cd ${./scripts/security}
               ${pkgs.python3}/bin/python3 -B -m unittest discover -s .
               ${pkgs.python3}/bin/python3 -I -B ${./scripts/security/check_verifier.py} \
-                ${verifier} ${verifier.revision}
+                ${./scripts/security} ${verifier} ${verifier.revision}
               touch "$out"
             '';
 

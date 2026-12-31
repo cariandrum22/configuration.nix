@@ -89,15 +89,62 @@ class ProvenanceTests(unittest.TestCase):
                     self.identity()
                 self.seal()
 
+    def test_unlisted_package_files_and_symlinks_are_rejected(self):
+        target = self.store / "external-helper"
+        target.write_text("fixture\n")
+        target.chmod(0o444)
+        for parent in (self.root, self.root / "scripts"):
+            for link in (False, True):
+                with self.subTest(parent=parent.name, link=link):
+                    parent.chmod(0o755)
+                    extra = parent / "unlisted"
+                    if link:
+                        extra.symlink_to(target)
+                    else:
+                        extra.write_text("fixture\n")
+                    self.seal()
+                    with self.assertRaises(ValueError):
+                        self.identity()
+                    parent.chmod(0o755)
+                    extra.unlink()
+                    self.seal()
+
+    def test_intermediate_directory_symlink_is_rejected(self):
+        self.root.chmod(0o755)
+        scripts = self.root / "scripts"
+        moved = self.store / "external-scripts"
+        scripts.chmod(0o755)
+        scripts.rename(moved)
+        moved.chmod(0o555)
+        scripts.symlink_to(moved, target_is_directory=True)
+        self.root.chmod(0o555)
+        with self.assertRaises(ValueError):
+            self.identity()
+        self.root.chmod(0o755)
+        scripts.unlink()
+        moved.chmod(0o755)
+        moved.rename(scripts)
+        self.seal()
+
+    def test_parser_recursion_is_a_validation_error(self):
+        with patch.object(provenance.json, "loads", side_effect=RecursionError("parser detail")):
+            with self.assertRaisesRegex(ValueError, "^Invalid immutable verifier provenance$"):
+                self.identity()
+
     def test_manifest_and_script_symlinks_are_rejected(self):
         for path in (self.manifest, self.folder / "scan.py"):
             with self.subTest(path=path.name):
                 original = path.read_bytes()
+                target = self.store / (path.name + ".target")
+                target.write_bytes(original)
+                target.chmod(0o444)
                 path.parent.chmod(0o755)
                 path.unlink()
-                path.symlink_to(self.store / "untrusted")
-                with self.assertRaises((ValueError, OSError)):
+                path.symlink_to(target)
+                self.seal()
+                with self.assertRaises(ValueError):
                     self.identity()
+                path.parent.chmod(0o755)
                 path.unlink()
                 path.write_bytes(original)
                 self.seal()
@@ -140,7 +187,7 @@ class ProvenanceTests(unittest.TestCase):
     def test_invalid_manifest_never_falls_back_to_git(self):
         with patch.object(provenance, "identity", side_effect=ValueError), \
                 patch.object(daily, "git") as git:
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(daily.CollectionError, "^invalid_verifier_manifest$"):
                 daily.verifier_arguments(self.root, REVISION)
             git.assert_not_called()
 

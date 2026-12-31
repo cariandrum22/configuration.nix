@@ -403,18 +403,28 @@ complete recorded verifier identity after scanning. Writable files, links, misma
 invalid manifests stop collection. An invalid manifest never falls back to Git. Manually reviewed
 Git checkouts remain supported when no manifest is requested.
 
+The package layout is restricted to `verifier.json` and `scripts/security/`, with no additional
+entries at the root or under `scripts/`. Every entry under `scripts/security/` must be a regular,
+hashed file. Parser recursion errors use the same private diagnostic as other invalid manifests.
+
 The manifest records the Nix expression's pinned source assertion. It is not a signature or an
 independent approval mechanism: select the reviewed package under separate control. A different
 package can make different assertions. `inputs.json` retains the package path, archive hash,
 manifest digest, source revision and script hashes. The operational journal also records collector
-code, policy and configuration provenance; it is not a trusted reviewer ledger.
+code, its separate provenance validator, policy and configuration provenance; it is not a trusted
+reviewer ledger. Invalid manifest validation has the stable diagnostic `invalid_verifier_manifest`;
+diagnostics do not include package contents or parser details.
 
 To update the pin, first commit the scanner/provenance implementation that the package needs, then
 record that full revision and the archive NAR hash in `verifier-source.json`. Keep that source
 commit reachable in the reviewed PR history. This avoids a self-referential pin in the final commit.
-Run the offline check, which builds the actual package, verifies its entry points and checks all
-hosts' default revision agreement. Requalify live collection separately before enabling a service or
-timer. Archive contents, rather than Git database serialization, determine the source hash.
+Run the offline check, which builds the actual package and compares the current collector with the
+packaged scanner in separate interpreters. It also verifies the required scanner options and review
+export/preview/accept subcommands, and each host's revision against its own selected package.
+Packages without revision metadata can use an explicit revision. CI does not check the Git HEAD of
+such an override; the collector checks its revision and clean checkout before fetching the target or
+scanning. Requalify live collection separately before enabling a service or timer. Archive contents,
+rather than Git database serialization, determine the source hash.
 
 Runs and logs live under `/var/lib/nixos-security`, mode 0700. Every successful invocation creates a
 new observation; exits 0 and 3 retain their distinct coverage states. The collector never registers

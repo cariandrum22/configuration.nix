@@ -137,7 +137,10 @@ def untrusted_daemon():
 def verifier_arguments(root, revision):
     manifest = root / provenance.MANIFEST
     if manifest.exists() or manifest.is_symlink():
-        identity = provenance.identity(root, manifest)
+        try:
+            identity = provenance.identity(root, manifest)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            raise CollectionError("invalid_verifier_manifest") from None
         require(identity["sha"] == revision, "unreviewed_verifier")
         return ["--verifier-manifest", str(manifest)], identity
     require(git(root, "rev-parse", "HEAD") == revision
@@ -243,6 +246,7 @@ def locked_collect(config, state):
     attempt["collector"] = {
         "config": config,
         "codeSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "provenanceCodeSha256": hashlib.sha256(Path(provenance.__file__).read_bytes()).hexdigest(),
         "policySha256": hashlib.sha256(Path(__file__).with_name("collector-policy.json").read_bytes()).hexdigest(),
         "pythonExecutable": sys.executable,
         "pythonVersion": sys.version,
