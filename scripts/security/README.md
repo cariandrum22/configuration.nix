@@ -392,16 +392,29 @@ main Ruleset separately. It freezes the SHA before evaluation, requires fetch ag
 first-parent forward progress from the last completion, and refuses pending CI. It uses no GitHub,
 AWS or publishing credentials. Remote data are inputs, not approval instructions.
 
-`verifier.nix` pins a reviewed Git checkout in the immutable Nix store, independently of the target.
-The index is restored without filesystem stat data so the existing verifier can record its real
-commit and clean status. Updating this pin requires checking the source revision and fixed-output
-hash, running the offline and smoke tests, and requalifying collection. The operational journal also
-records collector code, policy and configuration provenance. It is not an approval or trusted
-ledger.
+`verifier-source.json` pins a reviewed source revision and archive NAR hash independently of the
+target. `verifier.nix` packages its security tools without `.git`, including the review/export CLI,
+and creates `verifier.json` with the source identity and every packaged file's SHA-256. The module's
+`verifierRevision` default comes from the selected package, so the revision is defined once.
 
-The revision in `verifier.nix` and the module's `verifierRevision` default must be updated together.
-The fixed-output hash also depends on the pinned Git fetch toolchain; reproduce the fetch when
-updating it. A mismatch stops collection.
+The collector passes `--verifier-manifest` to the scanner. Both validate the explicitly selected
+read-only Nix store package, exact file set and file hashes; the collector also compares the
+complete recorded verifier identity after scanning. Writable files, links, mismatched revisions and
+invalid manifests stop collection. An invalid manifest never falls back to Git. Manually reviewed
+Git checkouts remain supported when no manifest is requested.
+
+The manifest records the Nix expression's pinned source assertion. It is not a signature or an
+independent approval mechanism: select the reviewed package under separate control. A different
+package can make different assertions. `inputs.json` retains the package path, archive hash,
+manifest digest, source revision and script hashes. The operational journal also records collector
+code, policy and configuration provenance; it is not a trusted reviewer ledger.
+
+To update the pin, first commit the scanner/provenance implementation that the package needs, then
+record that full revision and the archive NAR hash in `verifier-source.json`. Keep that source
+commit reachable in the reviewed PR history. This avoids a self-referential pin in the final commit.
+Run the offline check, which builds the actual package, verifies its entry points and checks all
+hosts' default revision agreement. Requalify live collection separately before enabling a service or
+timer. Archive contents, rather than Git database serialization, determine the source hash.
 
 Runs and logs live under `/var/lib/nixos-security`, mode 0700. Every successful invocation creates a
 new observation; exits 0 and 3 retain their distinct coverage states. The collector never registers

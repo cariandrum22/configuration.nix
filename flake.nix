@@ -109,12 +109,19 @@
           '';
 
           security-offline-tests =
-            pkgs.runCommand "security-offline-tests" { nativeBuildInputs = [ pkgs.gitMinimal ]; }
-              ''
-                cd ${./scripts/security}
-                ${pkgs.python3}/bin/python3 -B -m unittest discover -s .
-                touch "$out"
-              '';
+            let
+              verifier = import ./scripts/security/verifier.nix { inherit pkgs; };
+            in
+            assert nixpkgs.lib.all (
+              host: host.config.modules.services.securityCollection.verifierRevision == verifier.revision
+            ) (builtins.attrValues self.nixosConfigurations);
+            pkgs.runCommand "security-offline-tests" { nativeBuildInputs = [ pkgs.gitMinimal ]; } ''
+              cd ${./scripts/security}
+              ${pkgs.python3}/bin/python3 -B -m unittest discover -s .
+              ${pkgs.python3}/bin/python3 -I -B ${./scripts/security/check_verifier.py} \
+                ${verifier} ${verifier.revision}
+              touch "$out"
+            '';
 
           pre-commit-check = inputs.pre-commit-hooks.lib.${system}.run {
             src = ./.;
