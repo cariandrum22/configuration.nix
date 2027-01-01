@@ -11,6 +11,7 @@ let
     caCertificate = "chetter/staging-provisioning-vpn/ca.crt";
     tlsCryptV2Key = "chetter/staging-provisioning-vpn/client-tc.key";
     authUserPass = "chetter/staging-provisioning-vpn/auth.txt";
+    endpointConfig = "chetter/staging-provisioning-vpn/endpoint.conf";
   };
   secretPath = name: config.sops.secrets.${name}.path;
   vpnSecret = {
@@ -24,20 +25,17 @@ let
     client
     dev tun-stgprov
     proto udp
-    remote openvpn-nlb-staging-apne1-528f572b7699ada1.elb.ap-northeast-1.amazonaws.com 1194
     resolv-retry infinite
     nobind
     persist-key
     persist-tun
     remote-cert-tls server
-    verify-x509-name remote-access-server1.codetakt.net name
     ca ${secretPath secretNames.caCertificate}
     tls-crypt-v2 ${secretPath secretNames.tlsCryptV2Key}
     auth-user-pass ${secretPath secretNames.authUserPass}
     auth-nocache
     auth-retry nointeract
     setenv CLIENT_CERT 0
-    tls-cert-profile suiteb
     tls-version-min 1.3
     tls-ciphersuites TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256
     tls-groups secp384r1
@@ -67,6 +65,7 @@ in
       ${secretNames.caCertificate} = vpnSecret;
       ${secretNames.tlsCryptV2Key} = vpnSecret;
       ${secretNames.authUserPass} = vpnSecret;
+      ${secretNames.endpointConfig} = vpnSecret;
     };
   };
 
@@ -79,7 +78,7 @@ in
 
     serviceConfig = {
       Type = "simple";
-      ExecStart = "${pkgs.openvpn}/bin/openvpn --config ${openvpnConfig} --status /run/${serviceName}/status 30";
+      ExecStart = "${pkgs.openvpn}/bin/openvpn --config ${openvpnConfig} --config ${secretPath secretNames.endpointConfig} --status /run/${serviceName}/status 30";
       Restart = "always";
       RestartSec = "10s";
       RuntimeDirectory = serviceName;
